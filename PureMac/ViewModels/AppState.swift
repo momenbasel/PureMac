@@ -52,6 +52,9 @@ final class AppState: ObservableObject {
     let languageAtLaunch = AppLanguage.current
     @Published var settingsNeedLanguageRestart = false
     @Published var showUpdateSettings = false
+    /// Section the menu-bar popover asked the main window to show. MainWindow
+    /// consumes it (selects the section, then resets it to nil).
+    @Published var requestedSection: AppSection?
     @Published var deviceBackupRemovalInProgress = false
     @Published var deviceBackupRemovalResult: DeviceBackupRemovalResult?
     var canRemoveDeviceBackups: Bool {
@@ -1154,7 +1157,7 @@ final class AppState: ObservableObject {
         let content = UNMutableNotificationContent()
         content.title = "PureMac"
         content.body = message
-        content.sound = .default
+        // Silent by design: PureMac never plays notification sounds.
 
         let request = UNNotificationRequest(
             identifier: UUID().uuidString,
