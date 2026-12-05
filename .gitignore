@@ -52,3 +52,10 @@ _work/
 
 # Local handoff notes (never committed)
 HANDOFF.md
+
+# Local build outputs
+build-local/
+*.abi.json
+*.swiftdoc
+*.swiftmodule
+*.swiftsourceinfo

@@ -9,12 +9,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Normally PureMac quits when its window closes. When the menu-bar system
     /// monitor is enabled the app stays resident so the meters keep updating in
     /// the menu bar; "Open PureMac" in that menu reopens the window.
+    /// Closing the last regular window while the menu-bar item is on drops the
+    /// Dock icon instead of leaving a window-less app in the Dock.
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow,
+              AppPresence.isRegularWindow(closing) else { return }
+        // Wait a runloop turn so the closing window no longer counts as visible.
+        DispatchQueue.main.async {
+            if AppPresence.statusItemActive, !AppPresence.hasRegularWindow {
+                AppPresence.enterBackground()
+            }
+        }
+    }
+
+    /// Relaunch from Finder/Spotlight while running in the background: bring the
+    /// Dock icon and main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppPresence.enterForeground()
+        WindowOpener.shared.showMainWindow()
+        // Handled here; returning true would let SwiftUI open a second window.
+        return false
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !UserDefaults.standard.bool(forKey: "settings.general.menuBarMonitor")
+        !AppPresence.statusItemActive
+    }
+
+    override init() {
+        // Register before anything reads the key so the menu-bar item is on by
+        // default for fresh installs while still honoring an explicit opt-out.
+        MenuBarSettings.registerDefaults()
+        super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
+        // Set early so notification actions work after a relaunch-from-notification.
+        if NSClassFromString("XCTestCase") == nil {
+            PureMacNotificationDelegate.shared.install()
+        }
 #if DEBUG
         if CleanupUITestFixture.home != nil { return }
 #endif
@@ -26,6 +59,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(syncMenuBarMonitor),
                 name: .pureMacMenuBarMonitorChanged, object: nil
+            )
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowWillClose(_:)),
+                name: NSWindow.willCloseNotification, object: nil
             )
         }
         // Touch TCC-protected paths so macOS registers PureMac in the
@@ -50,7 +87,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             error?.pointee = String(localized: "Select an application (.app) to uninstall.") as NSString
             return
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // A background (accessory) app has no window to consume the request:
+        // restore the Dock icon and bring the main window up first.
+        AppPresence.enterForeground()
+        WindowOpener.shared.showMainWindow()
         // Buffer the path for the cold-launch case (AppState may not exist yet,
         // and NotificationCenter does not replay); AppState drains it in init.
         ExternalUninstallBuffer.pendingPath = appURL.path
@@ -65,18 +105,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings toggle. Posted to whenever the toggle flips so it takes effect
     /// without a relaunch.
     @objc func syncMenuBarMonitor() {
-        let enabled = UserDefaults.standard.bool(forKey: "settings.general.menuBarMonitor")
+        let enabled = UserDefaults.standard.bool(forKey: MenuBarSettings.enabledKey)
         if enabled, menuBarController == nil {
             menuBarController = MenuBarController()
         } else if !enabled, let controller = menuBarController {
             controller.teardown()
             menuBarController = nil
         }
+        // Without the menu-bar item a background app would have no UI at all.
+        if !enabled { AppPresence.enterForeground(activate: false) }
     }
 }
 
 extension Notification.Name {
-    /// Posted when the "Show system monitor in menu bar" Settings toggle flips,
+    /// Posted when the "Show PureMac in menu bar" Settings toggle flips,
     /// so AppDelegate can add/remove the status item live.
     static let pureMacMenuBarMonitorChanged = Notification.Name("PureMac.MenuBarMonitorChanged")
 }
@@ -87,6 +129,7 @@ struct PureMacApp: App {
     @StateObject private var appState = PureMacApp.makeAppState()
     @StateObject private var theme = ThemeManager.shared
     @State private var showingSetupGuide = false
+    @AppStorage(MenuBarSettings.enabledKey) private var menuBarEnabled = true
 
     private static let interfaceDirection: LayoutDirection = {
         if UserDefaults.standard.bool(forKey: "NSForceRightToLeftWritingDirection") { return .rightToLeft }
@@ -98,10 +141,14 @@ struct PureMacApp: App {
     private static func makeAppState() -> AppState {
 #if DEBUG
         if let home = CleanupUITestFixture.home {
-            return CleanupUITestFixture.makeState(home: home)
+            let state = CleanupUITestFixture.makeState(home: home)
+            MenuBarBridge.shared.appState = state
+            return state
         }
 #endif
-        return AppState(performStartupTasks: NSClassFromString("XCTestCase") == nil)
+        let state = AppState(performStartupTasks: NSClassFromString("XCTestCase") == nil)
+        MenuBarBridge.shared.appState = state
+        return state
     }
 
     init() {
@@ -135,6 +182,24 @@ struct PureMacApp: App {
         .defaultSize(width: 1120, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // With the menu-bar item on, ⌘Q backgrounds PureMac instead of
+            // quitting; ⌥⌘Q (and the menu-bar item's Quit) really terminate.
+            CommandGroup(replacing: .appTermination) {
+                Button("Quit PureMac") {
+                    if menuBarEnabled, AppPresence.statusItemActive {
+                        AppPresence.quitToBackground()
+                    } else {
+                        NSApp.terminate(nil)
+                    }
+                }
+                .keyboardShortcut("q", modifiers: .command)
+                if menuBarEnabled, AppPresence.statusItemActive {
+                    Button("Quit PureMac Completely") {
+                        NSApp.terminate(nil)
+                    }
+                    .keyboardShortcut("q", modifiers: [.command, .option])
+                }
+            }
             CommandGroup(after: .help) {
                 Button("Setup guide…") {
                     WindowOpener.shared.showMainWindow()
@@ -161,7 +226,7 @@ struct PureMacApp: App {
                 .frame(minWidth: 680, idealWidth: 760, minHeight: 580, idealHeight: 700)
         }
 
-        // The opt-in menu-bar system monitor is an AppKit NSStatusItem managed
+        // The menu-bar command center is an AppKit NSStatusItem managed
         // by AppDelegate/MenuBarController rather than a SwiftUI MenuBarExtra:
         // a conditional `.window`-style MenuBarExtra fails to type-check, and an
         // unconditional one sets up status-item machinery that hangs the XCTest
