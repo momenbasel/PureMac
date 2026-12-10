@@ -400,8 +400,7 @@ struct MainWindow: View {
                     Label("Back", systemImage: "chevron.backward")
                 }
                 .disabled(navigationHistory.isEmpty)
-                .keyboardShortcut("[", modifiers: .command)
-                .help(Text(verbatim: "\(String(localized: "Back")) (⌘[)"))
+                .help("Back")
                 .accessibilityIdentifier("toolbar.back")
             }
         }
