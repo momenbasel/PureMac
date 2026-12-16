@@ -559,13 +559,33 @@ private struct DashboardItemRow: View {
     @Binding var selected: Bool
     @State private var expanded = false
 
+    // A DisclosureGroup is deliberately not used here: on macOS its hit area extends
+    // leading over the adjacent checkbox, so clicks on the checkbox only toggled expansion.
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Toggle(item.name, isOn: $selected)
-                .labelsHidden()
-                .toggleStyle(.checkbox)
-                .disabled(!available)
-            DisclosureGroup(isExpanded: $expanded) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Toggle(item.name, isOn: $selected)
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .disabled(!available)
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Image(systemName: "chevron.forward")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 12)
+                            .accessibilityHidden(true)
+                        rowLabel
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? Text("Expanded") : Text("Collapsed"))
+            }
+            if expanded {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(LocalizedStringKey(item.category.description))
                     if !item.path.isEmpty {
@@ -574,34 +594,36 @@ private struct DashboardItemRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 38)
                 .padding(.vertical, 5)
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: item.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(item.name)
-                        if !available {
-                            Text("Changed since review. Scan again to review this item.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(LocalizedStringKey(item.category.rawValue))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(width: 112, alignment: .leading)
-                    Text(item.formattedSize)
-                        .monospacedDigit()
-                        .frame(width: 76, alignment: .trailing)
-                }
-                .contentShape(Rectangle())
             }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 5)
+    }
+
+    private var rowLabel: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: item.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.name)
+                if !available {
+                    Text("Changed since review. Scan again to review this item.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(LocalizedStringKey(item.category.rawValue))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 112, alignment: .leading)
+            Text(item.formattedSize)
+                .monospacedDigit()
+                .frame(width: 76, alignment: .trailing)
+        }
     }
 }
 
