@@ -289,16 +289,23 @@ struct MainWindow: View {
     }
 
     private func selectSection(_ section: AppSection) {
-        navigationHistory.removeAll()
-        selectedSection = section
-        focusedSection = section
+        navigateFromCurrentSection(to: section)
     }
 
     private func navigateFromCurrentSection(to section: AppSection) {
         guard selectedSection != section else { return }
-        if let selectedSection { navigationHistory.append(selectedSection) }
+        if let selectedSection {
+            navigationHistory.append(selectedSection)
+            if navigationHistory.count > 50 { navigationHistory.removeFirst() }
+        }
         selectedSection = section
         focusedSection = section
+    }
+
+    private func goBack() {
+        guard let previous = navigationHistory.popLast() else { return }
+        selectedSection = previous
+        focusedSection = previous
     }
 
     private func showToolSwitcher() {
@@ -389,16 +396,12 @@ struct MainWindow: View {
                 .accessibilityIdentifier("toolbar.toolSwitcher")
             }
             ToolbarItem(placement: .navigation) {
-                if !navigationHistory.isEmpty {
-                    Button {
-                        guard let previous = navigationHistory.popLast() else { return }
-                        selectedSection = previous
-                        focusedSection = previous
-                    } label: {
-                        Label("Back", systemImage: "chevron.backward")
-                    }
-                    .help("Back")
+                Button(action: goBack) {
+                    Label("Back", systemImage: "chevron.backward")
                 }
+                .disabled(navigationHistory.isEmpty)
+                .help("Back")
+                .accessibilityIdentifier("toolbar.back")
             }
         }
     }
