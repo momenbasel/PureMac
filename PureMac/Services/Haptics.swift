@@ -30,7 +30,8 @@ enum Haptics {
     static let soundEffectsKey = "PureMac.SoundEffects"
 
     private static var soundEnabled: Bool {
-        UserDefaults.standard.object(forKey: soundEffectsKey) as? Bool ?? true
+        // Off unless the user turns sound effects on in Settings.
+        UserDefaults.standard.object(forKey: soundEffectsKey) as? Bool ?? false
     }
 
     /// Completion beat: haptic + the system "Glass" chime in one call so the

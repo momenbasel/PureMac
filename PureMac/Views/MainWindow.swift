@@ -78,8 +78,12 @@ struct MainWindow: View {
         .onChange(of: appState.showUpdateSettings) { showUpdates in
             if showUpdates { selectSection(.settings) }
         }
+        .onChange(of: appState.requestedSection) { _ in consumeRequestedSection() }
         .onAppear {
-            if appState.showUpdateSettings {
+            if let requested = appState.requestedSection {
+                selectSection(requested)
+                appState.requestedSection = nil
+            } else if appState.showUpdateSettings {
                 selectSection(.settings)
             } else if appState.pendingExternalApp != nil {
                 selectSection(.apps)
@@ -286,6 +290,13 @@ struct MainWindow: View {
         }
         sections.append(.settings)
         return sections
+    }
+
+    /// Shows the section the menu-bar popover asked for, then clears the request.
+    private func consumeRequestedSection() {
+        guard let requested = appState.requestedSection else { return }
+        selectSection(requested)
+        appState.requestedSection = nil
     }
 
     private func selectSection(_ section: AppSection) {
