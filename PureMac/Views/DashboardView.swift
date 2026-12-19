@@ -467,6 +467,28 @@ struct DashboardView: View {
         filters.clear()
     }
 
+    /// Selects or clears every matching item, not only the rows shown so far.
+    /// Items marked select-by-hand are cleared but never bulk-selected, as with the category checkboxes.
+    private func selectAllToggle(for items: [CleanableItem]) -> some View {
+        let selection = appState.cleanupRowSelection
+        let anySelected = items.contains(where: selection.isSelected)
+        let bulkSelectable = items.filter { !$0.selectOnlyByHand && selection.isAvailable($0) }
+        let allSelected = anySelected && bulkSelectable.allSatisfy(selection.isSelected)
+        // Two sources give the checkbox its mixed state: off when nothing is selected,
+        // on when every bulk-selectable item is, mixed otherwise. Clicking mixed selects all.
+        let sources = [
+            Binding(get: { anySelected }, set: { appState.setSelection($0, for: items) }),
+            Binding(get: { allSelected }, set: { _ in }),
+        ]
+        let title: LocalizedStringKey = allSelected ? "Deselect All" : "Select All"
+        return Toggle(sources: sources, isOn: \.self) { Text(title) }
+            .labelsHidden()
+            .toggleStyle(.checkbox)
+            .disabled(!anySelected && bulkSelectable.isEmpty)
+            .help(Text(title))
+            .accessibilityIdentifier("dashboard.selectAll")
+    }
+
     private func itemRows(_ items: [CleanableItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -479,6 +501,9 @@ struct DashboardView: View {
             .padding(.leading, 42)
             .padding(.trailing, 4)
             .padding(.vertical, 4)
+            .overlay(alignment: .leading) {
+                selectAllToggle(for: items).padding(.leading, 4)
+            }
             Divider()
             ForEach(items.prefix(visibleItemCount)) { item in
                 DashboardItemRow(item: item, available: appState.isCleanupItemAvailable(item), selected: appState.itemBinding(for: item))
