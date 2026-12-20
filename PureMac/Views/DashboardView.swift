@@ -593,6 +593,9 @@ private struct DashboardItemRow: View {
     let available: Bool
     @Binding var selected: Bool
     @State private var expanded = false
+    @EnvironmentObject private var appState: AppState
+
+    private var itemURL: URL { URL(fileURLWithPath: item.path) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -610,7 +613,15 @@ private struct DashboardItemRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(LocalizedStringKey(item.category.description))
                     if !item.path.isEmpty {
-                        Text(verbatim: item.path).font(.caption.monospaced()).textSelection(.enabled)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: item.path).font(.caption.monospaced()).textSelection(.enabled)
+                            Spacer(minLength: 8)
+                            Button { reveal() } label: { Image(systemName: "arrow.up.forward.square") }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .help("Reveal in Finder")
+                                .accessibilityLabel("Reveal \(item.name) in Finder")
+                        }
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -621,6 +632,22 @@ private struct DashboardItemRow: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 5)
+        .contextMenu {
+            if !item.path.isEmpty {
+                Button("Reveal in Finder") { reveal() }
+                Button("Copy path") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.path, forType: .string)
+                }
+                Divider()
+                Button("Always exclude from cleanup") { appState.excludeFromCleanup(item) }
+                    .disabled(appState.scanState.isActive)
+            }
+        }
+    }
+
+    private func reveal() {
+        NSWorkspace.shared.activateFileViewerSelecting([itemURL])
     }
 
     private var rowLabel: some View {
