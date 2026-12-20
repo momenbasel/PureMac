@@ -1,5 +1,24 @@
 import SwiftUI
 
+struct SectionNavigation {
+    private(set) var current: AppSection = .cleaning(.smartScan)
+    private var history: [AppSection] = []
+
+    var canGoBack: Bool { !history.isEmpty }
+
+    mutating func select(_ section: AppSection) {
+        guard current != section else { return }
+        history.append(current)
+        if history.count > 50 { history.removeFirst() }
+        current = section
+    }
+
+    mutating func goBack() {
+        guard let previous = history.popLast() else { return }
+        current = previous
+    }
+}
+
 struct MainWindow: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var dashboardFilters = DashboardResultsFilters()
@@ -7,8 +26,7 @@ struct MainWindow: View {
     @StateObject private var duplicateFinder = DuplicateFinderViewModel()
     @StateObject private var similarPhotos = SimilarPhotosViewModel()
     @ObservedObject private var permission = PermissionCoordinator.shared
-    @State private var selectedSection: AppSection? = .cleaning(.smartScan)
-    @State private var navigationHistory: [AppSection] = []
+    @State private var navigation = SectionNavigation()
     @State private var showsToolSwitcher = false
     @State private var toolDestination: AppSection?
     @State private var returnFocus: ToolReturnFocus?
@@ -20,6 +38,8 @@ struct MainWindow: View {
     @State private var toolsExpanded = true
     @FocusState private var focusedSection: AppSection?
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
+
+    private var selectedSection: AppSection? { navigation.current }
 
     private static let cleanupCategories: [CleaningCategory] = [
         .systemJunk,
@@ -78,8 +98,16 @@ struct MainWindow: View {
         .onChange(of: appState.showUpdateSettings) { showUpdates in
             if showUpdates { selectSection(.settings) }
         }
+        .onChange(of: appState.requestedSection) { section in
+            guard let section else { return }
+            selectSection(section)
+            appState.requestedSection = nil
+        }
         .onAppear {
-            if appState.showUpdateSettings {
+            if let section = appState.requestedSection {
+                selectSection(section)
+                appState.requestedSection = nil
+            } else if appState.showUpdateSettings {
                 selectSection(.settings)
             } else if appState.pendingExternalApp != nil {
                 selectSection(.apps)
@@ -115,48 +143,42 @@ struct MainWindow: View {
     }
 
     private var sidebar: some View {
-        List(selection: Binding(
-            get: { selectedSection },
-            set: { section in
-                if let section, section != selectedSection { selectSection(section) }
-            }
-        )) {
-            Section {
-                if careExpanded {
-                    navRow(.cleaning(.smartScan), badge: dashboardBadge)
-                    navRow(.protection)
-                    navRow(.performance)
-                    navRow(.appleFeatures)
-                }
-            } header: {
-                collapsibleSectionHeader("Care", isExpanded: $careExpanded)
-            }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    collapsibleSectionHeader("Care", isExpanded: $careExpanded)
+                    if careExpanded {
+                        navRow(.cleaning(.smartScan), badge: dashboardBadge)
+                        navRow(.protection)
+                        navRow(.performance)
+                        navRow(.appleFeatures)
+                    }
 
-            Section {
-                if applicationsExpanded {
-                    navRow(.apps, badge: appState.installedApps.isEmpty ? nil : appState.installedApps.count.formatted())
-                    navRow(.appUpdates)
-                    navRow(.orphans, badge: appState.orphanedFiles.isEmpty ? nil : appState.orphanedFiles.count.formatted())
-                }
-            } header: {
-                collapsibleSectionHeader("Applications", isExpanded: $applicationsExpanded)
-            }
+                    collapsibleSectionHeader("Applications", isExpanded: $applicationsExpanded)
+                    if applicationsExpanded {
+                        navRow(.apps, badge: appState.installedApps.isEmpty ? nil : appState.installedApps.count.formatted())
+                        navRow(.appUpdates)
+                        navRow(.orphans, badge: appState.orphanedFiles.isEmpty ? nil : appState.orphanedFiles.count.formatted())
+                    }
 
-            Section {
-                if toolsExpanded {
-                    navRow(.spaceExplorer, badge: spaceExplorer.isScanning ? String(localized: "Scanning") : nil)
-                    navRow(.duplicates, badge: duplicateFinder.state == .scanning ? String(localized: "Scanning") : nil)
-                    navRow(.similarPhotos, badge: similarPhotos.isScanning ? String(localized: "Scanning") : nil)
-                    cleanupGroup("Cleanup", symbol: "trash", categories: Self.cleanupCategories, expanded: $cleanupExpanded)
-                    cleanupGroup("Developer Cleanup", symbol: "wrench.and.screwdriver", categories: Self.advancedCategories, expanded: $advancedToolsExpanded)
+                    collapsibleSectionHeader("Tools", isExpanded: $toolsExpanded)
+                    if toolsExpanded {
+                        navRow(.spaceExplorer, badge: spaceExplorer.isScanning ? String(localized: "Scanning") : nil)
+                        navRow(.duplicates, badge: duplicateFinder.state == .scanning ? String(localized: "Scanning") : nil)
+                        navRow(.similarPhotos, badge: similarPhotos.isScanning ? String(localized: "Scanning") : nil)
+                        cleanupGroup("Cleanup", symbol: "trash", categories: Self.cleanupCategories, expanded: $cleanupExpanded)
+                        cleanupGroup("Developer Cleanup", symbol: "wrench.and.screwdriver", categories: Self.advancedCategories, expanded: $advancedToolsExpanded)
+                    }
                 }
-            } header: {
-                collapsibleSectionHeader("Tools", isExpanded: $toolsExpanded)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
+            .onChange(of: navigation.current) { section in
+                guard section != .settings else { return }
+                DispatchQueue.main.async { proxy.scrollTo(section) }
             }
         }
-        .listStyle(.sidebar)
         .navigationTitle("PureMac")
-        .onMoveCommand(perform: moveSelection)
         .onChange(of: selectedSection) { section in
             guard let section else { return }
             withAnimation(motionEnabled ? MotionTokens.gentle : nil) {
@@ -183,22 +205,22 @@ struct MainWindow: View {
         .safeAreaInset(edge: .bottom) {
             sidebarFooter
         }
+        .onMoveCommand(perform: moveSelection)
     }
 
+    @ViewBuilder
     private func cleanupGroup(
         _ title: LocalizedStringKey, symbol: String, categories: [CleaningCategory], expanded: Binding<Bool>
     ) -> some View {
-        DisclosureGroup(isExpanded: expanded) {
+        InlineDisclosure(isExpanded: expanded, spacing: 7, headerPadding: EdgeInsets(top: 7, leading: 6, bottom: 7, trailing: 8)) {
+            Image(systemName: symbol).frame(width: 19).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(title).lineLimit(2)
+        }
+        if expanded.wrappedValue {
             ForEach(categories) { category in
                 navRow(.cleaning(category), badge: sizeBadge(for: category))
+                    .padding(.leading, 9)
             }
-        } label: {
-            Label(title, systemImage: symbol)
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { expanded.wrappedValue.toggle() }
         }
     }
 
@@ -217,10 +239,14 @@ struct MainWindow: View {
                     .font(.caption2)
                     .accessibilityHidden(true)
             }
-            .foregroundStyle(Color(nsColor: .labelColor))
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 25)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.top, 8)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(LocalizedStringKey(isExpanded.wrappedValue ? "Expanded" : "Collapsed")))
         .accessibilityAddTraits(.isHeader)
@@ -231,10 +257,20 @@ struct MainWindow: View {
             selectSection(section)
         } label: {
             HStack(spacing: 8) {
-                Label(LocalizedStringKey(section.tool.name), systemImage: section.tool.symbol)
-                    .symbolRenderingMode(.monochrome)
+                if case .cleaning(let category) = section, category != .smartScan {
+                    Image(systemName: category.icon)
+                        .foregroundStyle(category.color)
+                        .frame(width: 25)
+                        .accessibilityHidden(true)
+                } else {
+                    ToolArtwork(section: section, size: 25)
+                        .foregroundStyle(section == selectedSection ? Color.indigo : Color.secondary)
+                }
+                Text(LocalizedStringKey(section.tool.name))
+                    .font(.system(size: 13, weight: section == selectedSection ? .semibold : .regular))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 2)
                 if let badge {
                     Text(verbatim: badge)
@@ -242,7 +278,14 @@ struct MainWindow: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .background {
+                if section == selectedSection {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -251,7 +294,7 @@ struct MainWindow: View {
         .accessibilityValue(Text(verbatim: badge ?? ""))
         .accessibilityIdentifier("sidebar.\(section.tool.id)")
         .accessibilityAddTraits(selectedSection == section ? .isSelected : [])
-        .tag(section)
+        .id(section)
     }
 
     private func sections(includingCollapsed: Bool) -> [AppSection] {
@@ -289,16 +332,13 @@ struct MainWindow: View {
     }
 
     private func selectSection(_ section: AppSection) {
-        navigationHistory.removeAll()
-        selectedSection = section
+        navigation.select(section)
         focusedSection = section
     }
 
-    private func navigateFromCurrentSection(to section: AppSection) {
-        guard selectedSection != section else { return }
-        if let selectedSection { navigationHistory.append(selectedSection) }
-        selectedSection = section
-        focusedSection = section
+    private func goBack() {
+        navigation.goBack()
+        focusedSection = navigation.current
     }
 
     private func showToolSwitcher() {
@@ -354,10 +394,6 @@ struct MainWindow: View {
         VStack(spacing: 0) {
             Divider()
             navRow(.settings)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 28)
-                .background(selectedSection == .settings ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear,
-                            in: RoundedRectangle(cornerRadius: 5))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
         }
@@ -389,16 +425,13 @@ struct MainWindow: View {
                 .accessibilityIdentifier("toolbar.toolSwitcher")
             }
             ToolbarItem(placement: .navigation) {
-                if !navigationHistory.isEmpty {
-                    Button {
-                        guard let previous = navigationHistory.popLast() else { return }
-                        selectedSection = previous
-                        focusedSection = previous
-                    } label: {
-                        Label("Back", systemImage: "chevron.backward")
-                    }
-                    .help("Back")
+                Button(action: goBack) {
+                    Label("Back", systemImage: "chevron.backward")
                 }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!navigation.canGoBack)
+                .help("Back")
+                .accessibilityIdentifier("toolbar.back")
             }
         }
     }
@@ -415,7 +448,7 @@ struct MainWindow: View {
                 model: spaceExplorer,
                 findDuplicates: { folder in
                     duplicateFinder.startScan(folder)
-                    navigateFromCurrentSection(to: .duplicates)
+                    selectSection(.duplicates)
                 },
                 canFindDuplicates: !duplicateFinder.isMovingToTrash
             )
@@ -435,7 +468,7 @@ struct MainWindow: View {
             SettingsView()
         case .cleaning(let category):
             if category == .smartScan {
-                DashboardView(filters: dashboardFilters) { navigateFromCurrentSection(to: $0) }
+                DashboardView(filters: dashboardFilters, onNavigate: selectSection)
             } else {
                 CategoryDetailView(category: category)
             }

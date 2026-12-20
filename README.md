@@ -109,7 +109,7 @@ A Mac cleaner asks for the deepest permission macOS grants - Full Disk Access - 
 - **No telemetry, ever.** No analytics, no crash reporting, no "anonymous usage stats," no network calls to us. The app doesn't know you exist.
 - **No fake urgency.** No dramatized "47 GB of junk detected!" badge, no red alarm counters, no "your Mac is at risk." We show you neutral facts and let you decide.
 - **No overpromising.** We don't claim to "reclaim purgeable space," "boost RAM," or "speed up your Mac" - things no app can reliably do. See the purgeable-space note below.
-- **Reviewable selection.** Manual cleanup, app-file removal, orphan removal, duplicate removal, and local snapshot deletion require confirmation. Cleanup filters show when selected items are hidden; select-visible controls affect only the rows on screen. Scheduled auto-clean remains unattended once enabled.
+- **Reviewable selection.** Manual cleanup, app-file removal, orphan removal, duplicate removal, and local snapshot deletion require confirmation. Cleanup filters show when selected items are hidden. The Smart Scan header checkbox acts on all matching results, including those below **Show more items**. Scheduled auto-clean remains unattended once enabled.
 - **Auditable.** It's MIT. The exact code that decides what gets removed is in [`PureMac/Services`](PureMac/Services) and [`PureMac/Logic/Scanning`](PureMac/Logic/Scanning). Read it. Fork it. Ship your own.
 
 If PureMac ever adds telemetry, a paywall on core features, or a fear-based scan, it will have become the thing it was built to replace. Hold us to this.
@@ -130,12 +130,14 @@ Most Mac cleaners are subscription apps that hide their disk usage behind a payw
 
 ### Overview
 
-Start **Scan this Mac** to review accessible locations. Results show the largest items first. Choose a category in the size breakdown, search for a filename or path, or show only selected items. Filtering keeps your selections. The review includes the full selection and shows the operation for each path.
+Choose **Scan this Mac** to review accessible locations. The animated dial follows scan progress. **Stop scan** keeps the results from completed categories. Results show the largest items first. Choose a category in the size breakdown, search for a filename or path, or show only selected items. Filtering keeps your selections. The review includes the full selection and shows the operation for each path.
 
-The receipt separates files moved to the Trash from permanent removals and tool-managed cleanup. Choose **Put Back** on a supported Trash entry to restore it to its original folder. If that location is occupied, PureMac leaves both items where they are. **Save receipt…** writes all outcomes to a local text file. Choose **Return to results** to continue reviewing. Press **⌘K** in the main window to find and open another tool.
+Click a row to expand its details. Click its checkbox to change the selection. **Select All** skips items marked with a hand, including downloaded Mail attachments. Select these individually. **Deselect All** clears all matching selections. After cleaning a category, the remaining results and **Cleanup receipt** stay available.
+
+The receipt separates files moved to the Trash from permanent removals and tool-managed cleanup. Choose **Put Back** on a supported Trash entry to restore it to its original folder. If that location is occupied, PureMac leaves both items where they are. **Save receipt…** writes all outcomes to a local text file. Choose **Return to results** to continue reviewing. Press **⌘K** to find a tool. Use **Back** or **⌘[** to return to the previous section.
 
 ### App Uninstaller
-Discovers everything in `/Applications` and `~/Applications`, then uses a 10-level matching engine (bundle ID, team identifier, entitlements, Spotlight metadata, container discovery, company-name heuristics, partial path matches) to find related files on your disk. Matching is heuristic. Review the exact paths before moving them to the Trash. Protected items that require permanent removal have a separate confirmation. Three sensitivity tiers - Strict, Enhanced, Deep - let you choose how aggressive that match is. Apple system apps are excluded from the uninstall list automatically. You can also right-click any app in Finder and choose **Services → Uninstall with PureMac** to jump straight into its related-files scan.
+Discovers everything in `/Applications` and `~/Applications`, then uses a 10-level matching engine (bundle ID, team identifier, entitlements, Spotlight metadata, container discovery, company-name heuristics, partial path matches) to find related files on your disk. Matching is heuristic. Review the exact paths before moving them to the Trash. Protected items that require permanent removal have a separate confirmation. PureMac measures their folder contents in the background. Incomplete measurements stay unknown. Shared APFS blocks can make the space freed smaller than the estimate. Three sensitivity tiers - Strict, Enhanced, Deep - let you choose how aggressive that match is. Apple system apps are excluded from the uninstall list automatically. You can also right-click any app in Finder and choose **Services → Uninstall with PureMac** to jump straight into its related-files scan.
 
 ### Orphan Finder
 Walks `~/Library` and surfaces files left behind by apps that no longer exist on disk. The matcher compares against bundle identifiers and normalized names of every installed app, so a leftover `~/Library/Containers/com.foo.bar` from an app you deleted in 2022 shows up clearly.
@@ -171,13 +173,13 @@ Local iPhone and iPad backups have a separate manual review. Nothing is preselec
 
 **Similar Photos** compares image thumbnails using perceptual hashes, color, and aspect ratio. Review likely matches side by side and reveal them in Finder. Similarity is an estimate, so this tool does not remove photos. Each scan checks up to 500 images and 10,000 directory entries, with a visible notice when a limit is reached. Photo libraries, app packages, symbolic links, and cloud-only files are skipped.
 
-Cleanup results support name/path search, size and age filters, sorting, and selection of visible rows. Right-click a cleanup result to always exclude its path. Exclusions also protect containing folders from cleanup and apply to scheduled runs; manage them in Settings.
+Individual cleanup categories support name/path search, size and age filters, sorting, and selection of visible rows. Right-click a cleanup result to always exclude its path. Exclusions also protect containing folders from cleanup and apply to scheduled runs; manage them in Settings.
 
 ### Protection and performance
 
 **Protection** checks Gatekeeper, FileVault, the application firewall, System Integrity Protection, and installed XProtect metadata. A failed or unavailable check stays unknown. It also provides shortcuts to privacy and permission settings. This is a configuration audit, not an antivirus or malware scanner.
 
-**Performance** includes a collapsible CPU–Memory card with live app/process usage, app icons, sorting, search and helper grouping. CPU percentages use the Mac’s total capacity; memory shows resident usage, so shared pages can appear in more than one process. Process sampling pauses when the card is closed or the Performance window loses focus. Summary sampling also stops outside the active Performance page unless the menu-bar system monitor is enabled. Startup/background items have their own collapsible card, and local snapshots are listed separately. A launch definition is not proof that a process is running. You can open Login Items or Activity Monitor and delete a specific Time Machine local snapshot after confirmation. Snapshot sizes are not estimated, and system update snapshots cannot be removed here.
+**Performance** includes a collapsible CPU–Memory card with live app/process usage, app icons, sorting, search and helper grouping. CPU percentages use the Mac’s total capacity; memory shows resident usage, so shared pages can appear in more than one process. The card stops sampling processes when closed or when the Performance window loses focus. Summary sampling also stops outside the active Performance page unless the menu-bar system monitor is enabled. Startup/background items have their own collapsible card, and local snapshots are listed separately. A launch definition is not proof that a process is running. You can open Login Items or Activity Monitor and delete a specific Time Machine local snapshot after confirmation. Snapshot sizes are not estimated, and system update snapshots cannot be removed here.
 
 ### App updates
 
@@ -188,7 +190,11 @@ Set an interval in Settings to scan while PureMac is running. The next run updat
 
 ### Settings
 
-Open **Settings** using the gear in the sidebar or the standard macOS Settings command. Under **General**, choose System, Light or Dark appearance and turn **Animate interface transitions** on or off. PureMac also respects macOS Reduce Motion. General settings include language, Full Disk Access status, startup, menu-bar monitoring, sound and safety.
+Open **Settings** using the gear in the sidebar or the standard macOS Settings command. Under **General**, choose System, Light or Dark appearance and turn **Animate interface transitions** on or off. PureMac also respects macOS Reduce Motion. General settings include language, Full Disk Access status, startup, sound and safety.
+
+Under **Menu Bar**, turn on the optional system monitor to see CPU, memory, disk usage and network rates. Open the menu to see the busiest processes and jump back into a scan or an existing review. Temperature readings use an undocumented IOKit interface on supported Apple silicon Macs and can be unavailable. The ring counts available readings within your thresholds.
+
+**Usage alerts** flag sustained high usage after 30 seconds. You can set a memory limit per app and opt into Notification Center alerts separately. The monitor keeps PureMac running when you close the window. Measurements stay on your Mac.
 
 The **Updates** tab shows the installed version and build and checks official GitHub app releases on request. CLI releases, drafts and prereleases are excluded. Choose the update method for Homebrew instructions or a DMG/ZIP download link. The check reports availability; it does not install an update or run Homebrew.
 
@@ -207,7 +213,7 @@ What PureMac does *not* do:
 
 ### Launchpad / Dock shows a stale or dull PureMac icon
 
-macOS aggressively caches app icons in LaunchServices. After a Homebrew **reinstall or upgrade** the Dock and Launchpad can keep showing the old cached icon. PureMac's cask runs `lsregister -f` on install to refresh it automatically. If a stale icon persists, re-register only PureMac and restart the Dock (adjust the app path if you installed it elsewhere):
+macOS aggressively caches app icons in LaunchServices. After a Homebrew **reinstall or upgrade** the Dock and Launchpad can keep showing the old cached icon. If a stale icon persists, re-register only PureMac and restart the Dock (adjust the app path if you installed it elsewhere):
 
 ```bash
 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister \
@@ -241,7 +247,7 @@ Give it a minute to re-seed, then open PureMac once. If it still sticks, a resta
   <img src="screenshots/similar-photos.png" alt="Similar Photos comparing sample images for manual review" width="820">
 </p>
 
-Screenshots show the running macOS app. File tools use sample files and images.
+Overview and scan results use sample data rendered in the native Mac views. File tools use sample files and images.
 
 ## Architecture
 

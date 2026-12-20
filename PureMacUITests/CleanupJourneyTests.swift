@@ -40,6 +40,13 @@ final class CleanupJourneyTests: XCTestCase {
         let reviewedToggle = app.checkBoxes.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@",
                                                                  reviewed.lastPathComponent, reviewed.lastPathComponent)).firstMatch
         XCTAssertTrue(reviewedToggle.waitForExistence(timeout: 5), app.debugDescription)
+        let bulk = app.checkBoxes["dashboard.selectAll"]
+        XCTAssertTrue(bulk.waitForExistence(timeout: 5), app.debugDescription)
+        bulk.click()
+        XCTAssertFalse(review.isEnabled)
+        bulk.click()
+        XCTAssertTrue(review.isEnabled)
+        XCTAssertEqual((reviewedToggle.value as? NSNumber)?.intValue ?? Int(reviewedToggle.value as? String ?? ""), 0)
         reviewedToggle.click()
         review.click()
         let cancel = app.buttons["cleanup.review.cancel"]
@@ -53,7 +60,10 @@ final class CleanupJourneyTests: XCTestCase {
         let confirm = app.buttons["cleanup.review.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         let displayed = app.descendants(matching: .any)
-        XCTAssertTrue(confirm.title.contains("3") || confirm.label.contains("3"))
+        let selectedCount = "Selected: 3 ·"
+        XCTAssertTrue(app.sheets.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@",
+                                                                             selectedCount, selectedCount)).firstMatch.exists,
+                      app.debugDescription)
         for file in [reviewed, vanished, changed] {
             let suffix = "\(root.lastPathComponent)/Library/\(file.deletingLastPathComponent().lastPathComponent)/\(file.lastPathComponent)"
             let row = displayed.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",

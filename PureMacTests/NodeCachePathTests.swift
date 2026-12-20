@@ -233,6 +233,7 @@ final class NodeCachePathTests: XCTestCase {
 
         XCTAssertEqual(rust.items.map(\.path), ["\(crate)/target"])
         XCTAssertEqual(node.items.map(\.path), ["\(web)/node_modules"])
+        XCTAssertTrue((rust.items + node.items).allSatisfy(\.selectOnlyByHand))
 
         let rescan = await engine.scanCategory(.nodeModules)
         XCTAssertTrue(rescan.items.isEmpty)

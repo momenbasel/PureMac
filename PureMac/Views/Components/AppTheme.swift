@@ -140,6 +140,39 @@ struct ToolSection<Content: View>: View {
     }
 }
 
+struct InlineDisclosure<Label: View>: View {
+    @Binding var isExpanded: Bool
+    var alignment: VerticalAlignment = .center
+    var spacing: CGFloat = 6
+    var headerPadding = EdgeInsets()
+    @ViewBuilder var label: () -> Label
+    @Environment(\.interfaceMotionEnabled) private var motionEnabled
+    @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        Button {
+            withAnimation(motionEnabled ? .easeInOut(duration: 0.18) : nil) {
+                isExpanded.toggle()
+            }
+        } label: {
+            HStack(alignment: alignment, spacing: spacing) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 0 : (direction == .leftToRight ? -90 : 90)))
+                    .frame(width: 12, height: 12)
+                    .accessibilityHidden(true)
+                label()
+            }
+            .padding(headerPadding)
+            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
+    }
+}
+
 struct StatusChip: View {
     let label: String
     var systemImage: String? = nil

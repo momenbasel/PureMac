@@ -14,6 +14,7 @@ struct SettingsView: View {
 
     private enum SettingsTab: String, CaseIterable, Identifiable {
         case general = "General"
+        case menuBar = "Menu Bar"
         case cleaning = "Cleaning"
         case schedule = "Schedule"
         case about = "Updates"
@@ -22,6 +23,7 @@ struct SettingsView: View {
         var icon: String {
             switch self {
             case .general: return "slider.horizontal.3"
+            case .menuBar: return "menubar.rectangle"
             case .cleaning: return "trash"
             case .schedule: return "clock"
             case .about: return "arrow.triangle.2.circlepath"
@@ -64,6 +66,7 @@ struct SettingsView: View {
             Group {
                 switch selectedTab {
                 case .general: GeneralSettingsView(permissionPresentation: standalone ? .settingsWindow : .mainWindow)
+                case .menuBar: MenuBarSettingsView()
                 case .cleaning: CleaningSettingsView()
                 case .schedule: ScheduleSettingsView(scheduler: appState.scheduler)
                 case .about: AboutSettingsView()
@@ -82,6 +85,7 @@ struct SettingsView: View {
         .tint(Tint.accent)
         .navigationTitle("Settings")
         .onAppear { showRequestedUpdates() }
+        .onChange(of: appState.showMenuBarSettings) { _ in showRequestedUpdates() }
         .onChange(of: appState.showUpdateSettings) { _ in showRequestedUpdates() }
         .sheet(isPresented: Binding(
             get: { standalone && permission.isRequesting && permission.presentation == .settingsWindow },
@@ -93,6 +97,9 @@ struct SettingsView: View {
         if !standalone && appState.showUpdateSettings {
             selectedTab = .about
             appState.showUpdateSettings = false
+        } else if !standalone && appState.showMenuBarSettings {
+            selectedTab = .menuBar
+            appState.showMenuBarSettings = false
         }
     }
 }
@@ -124,7 +131,6 @@ struct GeneralSettingsView: View {
     @State private var loginError: String?
     @AppStorage("settings.general.searchSensitivity") private var sensitivity: SearchSensitivity = .enhanced
     @AppStorage("settings.general.animateInterface") private var animateInterface = true
-    @AppStorage("settings.general.menuBarMonitor") private var menuBarMonitor = false
     @AppStorage(Haptics.soundEffectsKey) private var soundEffects = true
     @AppStorage(AppLanguage.preferenceKey) private var appLanguageRaw = AppLanguage.current.rawValue
     private var languageNeedsRelaunch: Bool { appState.settingsNeedLanguageRestart }
@@ -215,13 +221,6 @@ struct GeneralSettingsView: View {
                 .pickerStyle(.radioGroup)
             }
 
-            Section("System Monitor") {
-                Toggle("Show system monitor in menu bar", isOn: menuBarMonitorBinding)
-                Text("Live CPU, memory, and disk meters in the menu bar. PureMac keeps running in the background while this is on.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("Sound") {
                 Toggle("Play sound effects", isOn: $soundEffects)
             }
@@ -240,17 +239,6 @@ struct GeneralSettingsView: View {
         loginStatus = SMAppService.mainApp.status
         appState.checkFullDiskAccess()
         permission.refreshStatus()
-    }
-
-    private var menuBarMonitorBinding: Binding<Bool> {
-        Binding(
-            get: { menuBarMonitor },
-            set: { newValue in
-                menuBarMonitor = newValue
-                // Tell AppDelegate to add/remove the status item without relaunch.
-                NotificationCenter.default.post(name: .pureMacMenuBarMonitorChanged, object: nil)
-            }
-        )
     }
 
     private var launchAtLoginBinding: Binding<Bool> {

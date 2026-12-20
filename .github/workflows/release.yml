@@ -331,7 +331,20 @@ jobs:
               echo ""
               echo "Universal binary (Intel + Apple Silicon). Signed with Developer ID + notarized + stapled by Apple."
               echo ""
-              if [[ "${VERSION}" == "3.4.0" ]]; then
+              if [[ "${VERSION}" == "3.5.0" ]]; then
+                echo "### What changed"
+                echo ""
+                echo "- Smart Scan has a new animated progress display. The startup disk and shortcuts stay together on Overview. The animation respects Reduce Motion."
+                echo "- Use Back or Command-[ to return to a previous section. Click a disclosure label to expand it (#214, #218)."
+                echo "- Selecting a file and expanding its details are separate actions. The header checkbox selects eligible matches across the full filtered list. Items marked with a hand still need individual selection (#219, #220)."
+                echo "- After cleaning one category, continue reviewing the remaining results or open the receipt (#213)."
+                echo "- See CPU, memory, disk usage and top processes from the menu bar. Enable the monitor and optional sustained usage alerts in Settings. Temperature readings depend on the Mac (#217)."
+                echo "- Protected app removal now measures folder contents in the background and accounts for shared storage. Polish translations cover the newer tools (#211, #212)."
+                echo "- Homebrew upgrades no longer run the blocked LaunchServices command (#216)."
+                echo ""
+                echo "Thanks to @MzdrowY, @andriyor, @jloutsch, @itsamanvishwakarma, @m0s4ik, @Abdulrahmanalsheno, @super-atar and @ccarpinteri for their contributions."
+                echo ""
+              elif [[ "${VERSION}" == "3.4.0" ]]; then
                 echo "### What changed"
                 echo ""
                 echo "- Overview shows your startup disk and storage. Use Command-K to open any tool."

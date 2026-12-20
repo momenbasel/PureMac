@@ -168,7 +168,7 @@ O que o PureMac *não* faz:
 
 ### O Launchpad / Dock mostra um ícone desatualizado ou sem cor do PureMac
 
-O macOS faz cache agressivo de ícones de apps no LaunchServices. Após uma **reinstalação ou atualização** via Homebrew, o Dock e o Launchpad podem continuar exibindo o ícone antigo em cache. O cask do PureMac executa `lsregister -f` na instalação para atualizá-lo automaticamente. Se o ícone desatualizado persistir, registre novamente apenas o PureMac e reinicie o Dock (ajuste o caminho se você instalou o app em outro local):
+O macOS faz cache agressivo de ícones de apps no LaunchServices. Após uma **reinstalação ou atualização** via Homebrew, o Dock e o Launchpad podem continuar exibindo o ícone antigo em cache. Se o ícone desatualizado persistir, registre novamente apenas o PureMac e reinicie o Dock (ajuste o caminho se você instalou o app em outro local):
 
 ```bash
 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister \

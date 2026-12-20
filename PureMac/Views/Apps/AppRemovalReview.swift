@@ -134,6 +134,9 @@ private struct AppRemovalSheet: View {
                 }
             }
             Spacer(minLength: 0)
+            if review.stage == .permanent {
+                ProtectedFileSize(file: file)
+            }
         }
         .padding(.vertical, 8)
     }
@@ -228,5 +231,43 @@ private struct AppRemovalSheet: View {
         case .permanent: return "Review permanent deletion"
         case .receipt: return "Removal results"
         }
+    }
+}
+
+private struct ProtectedFileSize: View {
+    let file: AppRemovalFile
+    @State private var label: String?
+
+    var body: some View {
+        Group {
+            if let label {
+                Text(verbatim: label)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Measuring allocated space")
+            }
+        }
+        .task(id: file.url) {
+            let size = await file.protectedRemovalSize()
+            guard !Task.isCancelled else { return }
+            label = size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+                ?? String(localized: "Size unavailable")
+        }
+    }
+}
+
+extension AppRemovalFile {
+    func protectedRemovalSize() async -> Int64? {
+        guard outcome == .needsAdmin, !Task.isCancelled else { return nil }
+        let task = Task.detached(priority: .utility) { () -> Int64? in
+            guard CleanupFileIdentity.read(path: url.path) == identity,
+                  let bytes = FileSizeCalculator.removalSize(of: url),
+                  CleanupFileIdentity.read(path: url.path) == identity else { return nil }
+            return bytes
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
     }
 }

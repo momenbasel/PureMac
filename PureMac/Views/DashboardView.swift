@@ -3,10 +3,13 @@ import SwiftUI
 struct DashboardView: View {
     @EnvironmentObject var appState: AppState
     @ObservedObject var filters = DashboardResultsFilters()
-    var onNavigate: (AppSection) -> Void = { _ in }
+    let onNavigate: (AppSection) -> Void
 
+    @State private var refreshing = false
+    @State private var refreshed = false
     @State private var pendingReview: CleanupSelection?
     @State private var showsScope = false
+    @State private var showsReceipt = false
     @State private var visibleItemCount = 20
     @State private var searchResult: DashboardSearchResult?
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
@@ -21,10 +24,11 @@ struct DashboardView: View {
         let review = DashboardReviewRows(categories: categories, matches: matches, selectedOnly: filters.selectedOnly, isSelected: appState.cleanupRowSelection.isSelected)
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: reviewing ? 17 : 21) {
-                    header.id("overview-top")
-                    if !reviewing {
-                        storageStrip
+                VStack(alignment: .leading, spacing: reviewing ? 17 : 16) {
+                    if appState.scanState == .idle || isScanning {
+                        Color.clear.frame(height: 0).id("overview-top")
+                    } else {
+                        header.id("overview-top")
                     }
                     Group {
                         if reviewing {
@@ -36,8 +40,8 @@ struct DashboardView: View {
                         .id(titleKey)
                         .transition(motionEnabled ? .opacity : .identity)
                 }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 22)
+                .padding(.horizontal, reviewing ? 26 : 38)
+                .padding(.vertical, appState.scanState == .idle ? 14 : 22)
                 .frame(maxWidth: 1000, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .animation(motionEnabled ? .easeOut(duration: 0.2) : nil, value: titleKey)
@@ -73,6 +77,11 @@ struct DashboardView: View {
         }
     }
 
+    private var isScanning: Bool {
+        if case .scanning = appState.scanState { return true }
+        return false
+    }
+
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(title)
@@ -80,6 +89,11 @@ struct DashboardView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($headingFocused)
             Spacer(minLength: 8)
+            if appState.scanState == .completed, appState.lastCleanupCategory != nil {
+                Button("Cleanup receipt") { appState.scanState = .cleaned }
+                    .controlSize(.small)
+                    .accessibilityIdentifier("dashboard.categoryReceipt")
+            }
             if let date = appState.lastScanDate {
                 HStack(spacing: 4) {
                     Text("Last scan")
@@ -110,23 +124,40 @@ struct DashboardView: View {
         let volume = StartupVolumeInfo.current
         let used = max(0, disk.usedSpace - disk.purgeableSpace)
         return HStack(alignment: .center, spacing: 15) {
-            Image(nsImage: volume.icon)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .frame(width: 61, height: 61)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "internaldrive")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Text(verbatim: volume.name)
                         .font(.title2.weight(.semibold))
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Button(action: appState.loadDiskInfo) {
-                        Image(systemName: "arrow.clockwise")
+                    Button {
+                        refreshing = true
+                        Task {
+                            await appState.refreshDiskInfo()
+                            refreshed = appState.diskInfo.totalSpace > 0
+                            refreshing = false
+                        }
+                    } label: {
+                        Image(systemName: refreshed ? "checkmark" : "arrow.clockwise")
+                            .rotationEffect(.degrees(refreshing && motionEnabled ? 180 : 0))
+                            .animation(motionEnabled ? .easeOut(duration: 0.25) : nil, value: refreshing)
+                            .frame(width: 23, height: 23)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
+                    .disabled(refreshing || refreshed)
+                    .task(id: refreshed) {
+                        guard refreshed else { return }
+                        do { try await Task.sleep(nanoseconds: 1_300_000_000) }
+                        catch { return }
+                        refreshed = false
+                    }
                     .accessibilityLabel("Refresh disk information")
+                    .accessibilityValue(refreshed ? Text("Done") : Text(""))
                     .help("Refresh disk information")
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -143,20 +174,21 @@ struct DashboardView: View {
                     GeometryReader { geometry in
                         let total = CGFloat(disk.totalSpace)
                         HStack(spacing: 0) {
-                            Rectangle().fill(Color(nsColor: .secondaryLabelColor))
+                            Rectangle().fill(Color.indigo)
                                 .frame(width: geometry.size.width * min(1, CGFloat(used) / total))
-                            Rectangle().fill(Color(nsColor: .tertiaryLabelColor))
-                                .frame(width: geometry.size.width * min(1, CGFloat(disk.purgeableSpace) / total))
+                            Rectangle().fill(Color.orange)
+                                .frame(width: geometry.size.width * min(1, CGFloat(min(disk.usedSpace, disk.purgeableSpace)) / total))
                             Color(nsColor: .quaternaryLabelColor)
                         }
                     }
-                    .frame(height: 7)
+                    .frame(height: 9)
                     .clipShape(Capsule())
+                    .animation(motionEnabled ? .easeOut(duration: 0.35) : nil, value: disk.freeSpace)
                     .accessibilityHidden(true)
                     HStack(spacing: 16) {
-                        storageLegend("Used", bytes: used, color: Color(nsColor: .secondaryLabelColor))
+                        storageLegend("Used", bytes: used, color: Color.indigo)
                         if disk.purgeableSpace > 0 {
-                            storageLegend("Purgeable", bytes: disk.purgeableSpace, color: Color(nsColor: .tertiaryLabelColor))
+                            storageLegend("Purgeable", bytes: disk.purgeableSpace, color: Color.orange)
                                 .help("Purgeable space is managed by macOS and is not included in cleanup.")
                                 .accessibilityHint("Purgeable space is managed by macOS and is not included in cleanup.")
                         }
@@ -166,8 +198,8 @@ struct DashboardView: View {
                 }
             }
         }
-        .padding(.bottom, 18)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 8)
     }
 
     private func storageLegend(_ label: LocalizedStringKey, bytes: Int64, color: Color) -> some View {
@@ -188,94 +220,68 @@ struct DashboardView: View {
         case .idle:
             idleContent
         case .scanning:
+            ScanStudio(start: startScan)
             progressContent
         case .completed:
             EmptyView()
         case .cleaning:
-            ProgressView(value: appState.cleanProgress) {
-                Text("Keep PureMac open until cleanup finishes.")
+            if appState.isAuthorizingCleanup {
+                Label("Authenticate with Touch ID or your password", systemImage: "lock")
+            } else {
+                ProgressView(value: appState.cleanProgress) {
+                    Text("Keep PureMac open until cleanup finishes.")
+                }
             }
         case .cleaned:
             receiptContent
+            storageStrip
         }
     }
 
     private var idleContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Smart Scan").font(.title3.weight(.semibold))
-                    Text("Check caches, logs, and other removable files without changing them.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Button("Scan this Mac", action: startScan)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(appState.deviceBackupRemovalInProgress)
-                    .accessibilityIdentifier("dashboard.scan")
-            }
-            scopeDisclosure
-            Divider()
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Tools").font(.headline).accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 5)
-                toolRow("Space Explorer", detail: "Browse folders by size", symbol: "folder", section: .spaceExplorer)
-                Divider()
-                toolRow("Installed Apps", detail: "Remove apps and related files", symbol: "app.dashed", section: .apps)
-            }
+        VStack(alignment: .leading, spacing: 15) {
+            ScanStudio(start: startScan)
             if !appState.allResults.isEmpty {
-                Button("Review scan results") { appState.scanState = .completed }
+                Button {
+                    appState.scanState = .completed
+                } label: {
+                    Label("Review scan results", systemImage: "list.bullet.rectangle")
+                }
+                .buttonStyle(.link)
+            }
+            scopeDisclosure.padding(.horizontal, 5)
+            Divider()
+            storageStrip
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Tools")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.leading, 5)
+                Grid(horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        ToolShortcut(section: .spaceExplorer, detail: "Find what uses the most disk space", open: onNavigate)
+                        ToolShortcut(section: .duplicates, detail: "Review files with identical contents", open: onNavigate)
+                    }
+                    GridRow {
+                        ToolShortcut(section: .apps, detail: "Remove apps and related files", open: onNavigate)
+                        ToolShortcut(section: .performance, detail: "Inspect memory and background activity", open: onNavigate)
+                    }
+                }
             }
             if let receipt = appState.lastCleanupReceipt {
-                DisclosureGroup("Last cleanup receipt") {
-                    CleanupReceiptView(receipt: receipt)
-                        .padding(.top, 8)
+                InlineDisclosure(isExpanded: $showsReceipt) {
+                    Text("Last cleanup receipt")
                 }
                 .accessibilityIdentifier("dashboard.lastReceipt")
+                if showsReceipt { CleanupReceiptView(receipt: receipt) }
             }
         }
-    }
-
-    private func toolRow(_ title: LocalizedStringKey, detail: LocalizedStringKey, symbol: String, section: AppSection) -> some View {
-        Button {
-            onNavigate(section)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .frame(width: 18)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(title)
-                Spacer(minLength: 6)
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                Image(systemName: "chevron.forward")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 37)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var scopeDisclosure: some View {
-        DisclosureGroup(isExpanded: $showsScope) {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), alignment: .leading)], alignment: .leading, spacing: 10) {
-                ForEach(appState.scanCategories) { category in
-                    Label(LocalizedStringKey(category.rawValue), systemImage: category.icon)
-                        .font(.callout)
-                }
-            }
-            .padding(.vertical, 10)
-        } label: {
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            InlineDisclosure(isExpanded: $showsScope) {
                 Text("Scan scope")
                 Spacer()
                 Group {
@@ -288,6 +294,17 @@ struct DashboardView: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
             }
+            .accessibilityIdentifier("dashboard.scopeDisclosure")
+            if showsScope {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), alignment: .leading)], alignment: .leading, spacing: 10) {
+                    ForEach(appState.scanCategories) { category in
+                        Label(LocalizedStringKey(category.rawValue), systemImage: category.icon)
+                            .font(.callout)
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.leading, 18)
+            }
         }
     }
 
@@ -299,18 +316,6 @@ struct DashboardView: View {
 
     private var progressContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(LocalizedStringKey(appState.currentScanCategory.isEmpty ? "Preparing scan" : appState.currentScanCategory))
-                    .font(.headline)
-                Spacer()
-                Text(appState.scanProgress, format: .percent.precision(.fractionLength(0)))
-                    .font(.body.monospacedDigit())
-                Button("Stop scan", action: appState.cancelScan)
-                    .accessibilityIdentifier("dashboard.stop")
-                    .help("Stopping keeps the results found so far.")
-            }
-            ProgressView(value: appState.scanProgress)
-                .accessibilityLabel("Scanning your Mac")
             HStack {
                 ScanPathTicker(ticker: appState.scanTicker)
                 Spacer()
@@ -395,7 +400,7 @@ struct DashboardView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
-                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.16)) }
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.16)).allowsHitTesting(false) }
                     Toggle("Selected only", isOn: $filters.selectedOnly)
                         .toggleStyle(.checkbox)
                         .accessibilityIdentifier("dashboard.selectedOnly")
@@ -454,7 +459,7 @@ struct DashboardView: View {
                 .foregroundStyle(.secondary)
             }
             Button("Scan again", action: startScan)
-                .disabled(appState.deviceBackupRemovalInProgress)
+                .disabled(appState.deviceBackupRemovalInProgress || appState.restoringCleanupItem != nil)
                 .accessibilityIdentifier("dashboard.rescan")
         }
     }
@@ -467,8 +472,22 @@ struct DashboardView: View {
         filters.clear()
     }
 
+    private func bulkToggle(for items: [CleanableItem], summary: DashboardBulkSelection) -> some View {
+        let action: LocalizedStringKey = summary.allSelected ? "Deselect All" : "Select All"
+        let allSelected = Binding(
+            get: { summary.allSelected },
+            set: { appState.setSelection($0, for: items) }
+        )
+        return Toggle(action, sources: [allSelected, .constant(summary.count > 0)], isOn: \.self)
+            .labelsHidden()
+            .toggleStyle(.checkbox)
+            .disabled(summary.isDisabled)
+            .help(Text(action))
+    }
+
     private func itemRows(_ items: [CleanableItem]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let summary = DashboardBulkSelection(items: items, selection: appState.cleanupRowSelection)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text("Name").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Category").frame(width: 112, alignment: .leading)
@@ -479,6 +498,11 @@ struct DashboardView: View {
             .padding(.leading, 42)
             .padding(.trailing, 4)
             .padding(.vertical, 4)
+            .overlay(alignment: .leading) {
+                bulkToggle(for: items, summary: summary)
+                    .accessibilityIdentifier("dashboard.selectAll")
+                    .padding(.leading, 4)
+            }
             Divider()
             ForEach(items.prefix(visibleItemCount)) { item in
                 DashboardItemRow(item: item, available: appState.isCleanupItemAvailable(item), selected: appState.itemBinding(for: item))
@@ -497,23 +521,17 @@ struct DashboardView: View {
         return VStack(spacing: 0) {
             ForEach(rankedCategories) { result in
                 if let items = grouped[result.category] {
-                    let chosen = items.filter { review.selectedIDs.contains($0.id) }.count
-                    let hasBulkCandidate = items.contains { !$0.selectOnlyByHand && availability.isAvailable($0) }
+                    let summary = DashboardBulkSelection(items: items, selection: availability)
                     HStack(spacing: 12) {
-                        Toggle(LocalizedStringKey(result.category.rawValue), isOn: Binding(
-                            get: { chosen > 0 },
-                            set: { appState.setSelection($0, for: items) }
-                        ))
-                        .labelsHidden()
-                        .toggleStyle(.checkbox)
-                        .disabled(chosen == 0 && !hasBulkCandidate)
+                        bulkToggle(for: items, summary: summary)
+                            .accessibilityLabel(Text(LocalizedStringKey(result.category.rawValue)))
                         Button {
                             onNavigate(.cleaning(result.category))
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(LocalizedStringKey(result.category.rawValue)).font(.headline)
-                                    Text("\(chosen) of \(items.count) selected")
+                                    Text("\(summary.count) of \(items.count) selected")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -553,6 +571,23 @@ struct DashboardView: View {
     }
 }
 
+struct DashboardBulkSelection {
+    private(set) var count = 0
+    private var canSelectMore = false
+    var allSelected: Bool { count > 0 && !canSelectMore }
+    var isDisabled: Bool { count == 0 && !canSelectMore }
+
+    init(items: [CleanableItem], selection: CleanupRowSelection) {
+        for item in items {
+            if selection.isSelected(item) {
+                count += 1
+            } else if !item.selectOnlyByHand && selection.isAvailable(item) {
+                canSelectMore = true
+            }
+        }
+    }
+}
+
 private struct DashboardItemRow: View {
     let item: CleanableItem
     let available: Bool
@@ -560,12 +595,18 @@ private struct DashboardItemRow: View {
     @State private var expanded = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Toggle(item.name, isOn: $selected)
-                .labelsHidden()
-                .toggleStyle(.checkbox)
-                .disabled(!available)
-            DisclosureGroup(isExpanded: $expanded) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Toggle(item.name, isOn: $selected)
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                    .disabled(!available)
+                    .accessibilityHint(item.selectOnlyByHand ? Text("Select individually") : Text(""))
+                InlineDisclosure(isExpanded: $expanded, alignment: .firstTextBaseline, spacing: 3) {
+                    rowLabel
+                }
+            }
+            if expanded {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(LocalizedStringKey(item.category.description))
                     if !item.path.isEmpty {
@@ -574,34 +615,45 @@ private struct DashboardItemRow: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 38)
                 .padding(.vertical, 5)
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: item.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(item.name)
-                        if !available {
-                            Text("Changed since review. Scan again to review this item.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(LocalizedStringKey(item.category.rawValue))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .frame(width: 112, alignment: .leading)
-                    Text(item.formattedSize)
-                        .monospacedDigit()
-                        .frame(width: 76, alignment: .trailing)
-                }
-                .contentShape(Rectangle())
             }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 5)
+    }
+
+    private var rowLabel: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(verbatim: item.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(item.name)
+                    if item.selectOnlyByHand {
+                        Image(systemName: "hand.raised")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help("Select individually")
+                            .accessibilityHidden(true)
+                    }
+                }
+                if !available {
+                    Text("Changed since review. Scan again to review this item.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(LocalizedStringKey(item.category.rawValue))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(width: 112, alignment: .leading)
+            Text(item.formattedSize)
+                .monospacedDigit()
+                .frame(width: 76, alignment: .trailing)
+        }
     }
 }
 
@@ -731,6 +783,7 @@ private struct DashboardCategoryEstimates: View {
                         HStack(spacing: 7) {
                             Image(systemName: focused ? "checkmark" : category.icon)
                                 .font(.caption)
+                                .foregroundStyle(category.color)
                                 .frame(width: 15)
                                 .accessibilityHidden(true)
                             Text(LocalizedStringKey(category.rawValue)).lineLimit(1)
@@ -739,10 +792,12 @@ private struct DashboardCategoryEstimates: View {
                         .foregroundStyle(focused ? Color.accentColor : .primary)
                         GeometryReader { geometry in
                             Rectangle()
-                                .fill(focused ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
+                                .fill(category.color)
                                 .frame(width: geometry.size.width * CGFloat(result.totalSize) / CGFloat(largest))
                         }
-                        .frame(height: 5)
+                        .frame(height: 7)
+                        .background(category.color.opacity(focused ? 0.20 : 0.08))
+                        .clipShape(Capsule())
                         .accessibilityHidden(true)
                         Text(result.formattedSize)
                             .monospacedDigit()

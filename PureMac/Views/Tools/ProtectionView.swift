@@ -44,7 +44,8 @@ struct ProtectionView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 24) {
+        HStack(spacing: 12) {
+            ToolArtwork(section: .protection, size: 49)
             Text("Protection")
                 .font(.title.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)

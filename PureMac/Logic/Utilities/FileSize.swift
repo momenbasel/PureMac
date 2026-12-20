@@ -15,31 +15,16 @@ enum FileSizeCalculator {
     /// On-disk allocated size of `url`. Recurses into directories.
     /// Returns `nil` if the item can't be read at all.
     static func size(of url: URL) -> Int64? {
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        // Treat a symlink as a file (size of the link itself), never recursing
-        // into its target. `.isDirectoryKey` resolves symlinks, so without this
-        // guard a top-level symlink-to-directory would be walked as the target's
-        // full tree — inflating the size, escaping the item's real footprint,
-        // and mismatching deletion (removeItem deletes only the link). Check
-        // isSymbolicLink first so the directory branch only sees real dirs.
-        if values?.isSymbolicLink != true, values?.isDirectory == true {
-            return directorySize(of: url)
-        }
-        return fileSize(of: url)
+        guard let root = FileAllocation(at: url), !root.isDataless else { return nil }
+        return root.isDirectory ? directorySize(of: url) : root.bytes
     }
 
-    private static func fileSize(of url: URL) -> Int64? {
-        if let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]),
-           let size = values.totalFileAllocatedSize {
-            return Int64(size)
-        }
-        if let values = try? url.resourceValues(forKeys: [.fileAllocatedSizeKey]),
-           let size = values.fileAllocatedSize {
-            return Int64(size)
-        }
-        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-              let size = (attrs[.size] as? NSNumber)?.int64Value else { return nil }
-        return size
+    static func removalSize(of url: URL) -> Int64? {
+        guard !Task.isCancelled, let root = FileAllocation(at: url), !root.isDataless else { return nil }
+        if root.isRegularFile { return root.bytes }
+        guard root.isDirectory, fileManager.isReadableFile(atPath: url.path) else { return nil }
+        let measurement = measureDirectory(of: url, includeHidden: true) { _ in }
+        return measurement.complete ? measurement.bytes : nil
     }
 
     static func directorySize(
@@ -47,28 +32,43 @@ enum FileSizeCalculator {
         includeHidden: Bool = false,
         onEntry: (URL) -> Void = { _ in }
     ) -> Int64 {
-        guard let root = FileAllocation(at: url), root.isDirectory, !root.isDataless else { return 0 }
+        measureDirectory(of: url, includeHidden: includeHidden, onEntry: onEntry).bytes
+    }
+
+    private static func measureDirectory(
+        of url: URL, includeHidden: Bool, onEntry: (URL) -> Void
+    ) -> (bytes: Int64, complete: Bool) {
+        guard let root = FileAllocation(at: url), root.isDirectory, !root.isDataless else { return (0, false) }
+        var complete = true
         guard let enumerator = fileManager.enumerator(
             at: url,
             includingPropertiesForKeys: [],
             options: includeHidden ? [] : [.skipsHiddenFiles],
-            errorHandler: { _, _ in true }
-        ) else { return 0 }
+            errorHandler: { _, _ in
+                complete = false
+                return !Task.isCancelled
+            }
+        ) else { return (0, false) }
 
         var total: Int64 = 0
         var ledger = FileAllocation.Ledger()
         for case let fileURL as URL in enumerator {
             if Task.isCancelled { break }
             onEntry(fileURL)
-            guard let allocation = FileAllocation(at: fileURL) else { continue }
+            guard let allocation = FileAllocation(at: fileURL) else {
+                complete = false
+                enumerator.skipDescendants()
+                continue
+            }
             if allocation.isDataless {
+                complete = false
                 if allocation.isDirectory { enumerator.skipDescendants() }
                 continue
             }
             guard allocation.isRegularFile, let bytes = ledger.additionalBytes(for: allocation) else { continue }
             total += bytes
         }
-        return total
+        return (total, complete && !Task.isCancelled)
     }
 }
 

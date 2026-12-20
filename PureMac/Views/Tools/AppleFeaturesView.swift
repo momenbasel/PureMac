@@ -43,13 +43,16 @@ struct AppleFeaturesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Apple Features")
-                        .font(.system(size: 24, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Review optional features and the storage used by Apple downloads.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 12) {
+                    ToolArtwork(section: .appleFeatures)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Apple Features")
+                            .font(.system(size: 24, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Review optional features and the storage used by Apple downloads.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Picker("Apple Features section", selection: $page) {
@@ -462,34 +465,18 @@ private struct AppleFeatureRow: View {
 
     private var available: Bool { feature.isAvailable(on: version) }
 
-    var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(feature.steps)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                HStack(spacing: 16) {
-                    Button(feature.destination.hasPrefix("application:") ? "Open Mail" : "Open Settings") {
-                        openDestination(feature.destination)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!available)
-                    Button("Apple guide") { openGuide(feature.guide) }
-                        .buttonStyle(.borderless)
-                }
-                .font(.system(size: 12))
-            }
-            .padding(.top, 10)
-            .padding(.leading, 2)
-        } label: {
+    private var header: some View {
+        InlineDisclosure(
+            isExpanded: $expanded,
+            spacing: 10,
+            headerPadding: EdgeInsets(top: 16, leading: 16, bottom: expanded ? 10 : 16, trailing: 16)
+        ) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(feature.title)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.primary)
-                    Spacer()
+                    Spacer(minLength: 8)
                     if !available {
                         Text("Requires macOS \(feature.minimumVersion.majorVersion).\(feature.minimumVersion.minorVersion)")
                             .font(.system(size: 10.5))
@@ -500,10 +487,37 @@ private struct AppleFeatureRow: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("appleFeatures.feature.\(feature.id)")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if expanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(feature.steps)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    HStack(spacing: 16) {
+                        Button(feature.destination.hasPrefix("application:") ? "Open Mail" : "Open Settings") {
+                            openDestination(feature.destination)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!available)
+                        Button("Apple guide") { openGuide(feature.guide) }
+                            .buttonStyle(.borderless)
+                    }
+                    .font(.system(size: 12))
+                }
+                .padding(EdgeInsets(top: 0, leading: 38, bottom: 16, trailing: 16))
             }
         }
-        .padding(16)
-        .accessibilityIdentifier("appleFeatures.feature.\(feature.id)")
     }
 }
 

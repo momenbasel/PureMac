@@ -259,6 +259,7 @@ struct DuplicateFinderView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
+            ToolArtwork(section: .duplicates, size: 49)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Duplicate Finder").font(.title2.weight(.semibold))
                 if let folder = model.selectedFolder {

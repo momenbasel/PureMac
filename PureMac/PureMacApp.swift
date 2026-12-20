@@ -10,7 +10,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// monitor is enabled the app stays resident so the meters keep updating in
     /// the menu bar; "Open PureMac" in that menu reopens the window.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !UserDefaults.standard.bool(forKey: "settings.general.menuBarMonitor")
+        !UserDefaults.standard.bool(forKey: MenuBarMetrics.enabledKey)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,7 +65,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings toggle. Posted to whenever the toggle flips so it takes effect
     /// without a relaunch.
     @objc func syncMenuBarMonitor() {
-        let enabled = UserDefaults.standard.bool(forKey: "settings.general.menuBarMonitor")
+        let enabled = UserDefaults.standard.bool(forKey: MenuBarMetrics.enabledKey)
         if enabled, menuBarController == nil {
             menuBarController = MenuBarController()
         } else if !enabled, let controller = menuBarController {
@@ -88,7 +88,7 @@ struct PureMacApp: App {
     @StateObject private var theme = ThemeManager.shared
     @State private var showingSetupGuide = false
 
-    private static let interfaceDirection: LayoutDirection = {
+    static let interfaceDirection: LayoutDirection = {
         if UserDefaults.standard.bool(forKey: "NSForceRightToLeftWritingDirection") { return .rightToLeft }
         let language = Locale.Language(identifier: Bundle.main.preferredLocalizations.first ?? "en")
         return language.characterDirection == .rightToLeft ? .rightToLeft : .leftToRight
@@ -125,7 +125,7 @@ struct PureMacApp: App {
                 // Record the openWindow action so the menu-bar popover can reopen
                 // this window after it's been closed (the popover lives outside the
                 // scene graph and can't use openWindow itself).
-                .background(WindowOpenerCapture())
+                .background(WindowOpenerCapture().environmentObject(appState))
                 .modifier(InterfaceMotion())
                 .environment(\.layoutDirection, Self.interfaceDirection)
         }

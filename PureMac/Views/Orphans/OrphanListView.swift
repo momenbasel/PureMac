@@ -29,6 +29,7 @@ struct OrphanListView: View {
                 }
             } else {
                 HStack {
+                    ToolArtwork(section: .orphans, size: 34)
                     Text("Leftovers").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text("\(appState.orphanedFiles.count) files")

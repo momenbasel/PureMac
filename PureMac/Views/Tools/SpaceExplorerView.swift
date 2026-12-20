@@ -203,6 +203,7 @@ struct SpaceExplorerView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
+            ToolArtwork(section: .spaceExplorer, size: 49)
             Text("Space Explorer")
                 .font(.title2.weight(.semibold))
             Spacer(minLength: 8)

@@ -30,6 +30,7 @@ struct AppListView: View {
         return HSplitView {
             VStack(spacing: 0) {
                 HStack(spacing: 9) {
+                    ToolArtwork(section: .apps, size: 31)
                     Text("Installed Apps").font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     Spacer()

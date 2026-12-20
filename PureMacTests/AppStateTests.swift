@@ -521,6 +521,103 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.scanState, .cleaning(progress: 0.5))
     }
 
+    func testCategoryCleanupReturnsToResultsAndPreservesOtherCategories() async throws {
+        let (state, first, second) = try makeCleanupFixture()
+        let other = CleanableItem(name: "Other", path: "/fixtures/other", size: 100, category: .trashBins,
+                                  isSelected: false, lastModified: nil)
+        state.categoryResults[.trashBins] = CategoryResult(category: .trashBins, items: [other], totalSize: other.size)
+        let task = try XCTUnwrap(state.cleanReviewed(CleanupSelection(items: [first, second]), category: .userCache))
+        XCTAssertEqual(state.scanState, .cleaning(progress: 0))
+        await task.value
+
+        XCTAssertEqual(state.scanState, .completed)
+        XCTAssertNil(state.categoryResults[.userCache])
+        XCTAssertEqual(state.allResults.flatMap(\.items), [other])
+        XCTAssertEqual(state.lastCleanupCategory, .userCache)
+        XCTAssertEqual(state.lastCleanupReceipt?.removedBytes, first.size + second.size)
+        XCTAssertEqual(state.totalJunkSize, other.size)
+        XCTAssertFalse(state.isAuthorizingCleanup)
+    }
+
+    func testCategoryCleanupKeepsUnselectedFilesAndShowsReceiptAfterLastItem() async throws {
+        let (state, first, second) = try makeCleanupFixture()
+        state.categoryResults[.trashBins] = CategoryResult(category: .trashBins, items: [], totalSize: 0)
+        state.toggleItem(second)
+        let partial = try XCTUnwrap(state.cleanReviewed(CleanupSelection(items: [first]), category: .userCache))
+        await partial.value
+        XCTAssertEqual(state.scanState, .completed)
+        XCTAssertEqual(state.categoryResults[.userCache]?.items, [second])
+        XCTAssertEqual(state.totalJunkSize, second.size)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.path))
+
+        state.toggleItem(second)
+        let final = try XCTUnwrap(state.cleanReviewed(CleanupSelection(items: [second]), category: .userCache))
+        await final.value
+        XCTAssertEqual(state.scanState, .cleaned)
+        XCTAssertTrue(state.allResults.isEmpty)
+        let receipt = try XCTUnwrap(state.lastCleanupReceipt)
+        XCTAssertEqual(receipt.rows.map(\.id), [second.id])
+        XCTAssertEqual(state.totalFreedSpace, second.size)
+
+        state.scanState = .idle
+        let next = await state.runScheduledScan()
+        XCTAssertEqual(next, .completed)
+        XCTAssertNil(state.lastCleanupCategory)
+        XCTAssertEqual(state.totalFreedSpace, 0)
+        XCTAssertEqual(state.lastCleanupReceipt?.id, receipt.id)
+    }
+
+    func testCategoryCleanupShowsReceiptWhenOneFileChanged() async throws {
+        let (state, first, second) = try makeCleanupFixture()
+        let review = CleanupSelection(items: [first, second])
+        let replacement = Data("replacement".utf8)
+        try replacement.write(to: URL(fileURLWithPath: second.path), options: .atomic)
+        let task = try XCTUnwrap(state.cleanReviewed(review, category: .userCache))
+        await task.value
+
+        XCTAssertEqual(state.scanState, .cleaned)
+        XCTAssertTrue(state.lastCleanupHadFailures)
+        XCTAssertEqual(state.lastCleanupReceipt?.rows.map(\.disposition), [.removed, .skipped])
+        XCTAssertEqual(state.categoryResults[.userCache]?.items, [second])
+        XCTAssertFalse(state.isCleanupItemAvailable(second))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: second.path)), replacement)
+    }
+
+    func testOverviewCleanupShowsReceiptWithRemainingResults() async throws {
+        let (state, first, second) = try makeCleanupFixture()
+        let task = try XCTUnwrap(state.cleanReviewed(CleanupSelection(items: [first])))
+        await task.value
+
+        XCTAssertEqual(state.scanState, .cleaned)
+        XCTAssertNil(state.lastCleanupCategory)
+        XCTAssertEqual(state.lastCleanupReceipt?.rows.map(\.id), [first.id])
+        XCTAssertEqual(state.allResults.flatMap(\.items), [second])
+    }
+
+    private func makeCleanupFixture() throws -> (AppState, CleanableItem, CleanableItem) {
+        let files = FileManager.default
+        let home = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let caches = home.appendingPathComponent("Library/Caches")
+        try files.createDirectory(at: caches, withIntermediateDirectories: true)
+        addTeardownBlock { try files.removeItem(at: home) }
+        func cache(_ name: String) throws -> CleanableItem {
+            let file = caches.appendingPathComponent(name)
+            try Data(repeating: 1, count: 4096).write(to: file)
+            return CleanableItem(name: name, path: file.path, size: 4096, category: .userCache,
+                                 isSelected: true, lastModified: nil)
+        }
+        let first = try cache("First.bin")
+        let second = try cache("Second.bin")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PureMacTests.Cleanup." + UUID().uuidString))
+        let state = AppState(performStartupTasks: false, scheduler: SchedulerService(defaults: defaults),
+                             homeDirectory: home, scanCategories: [.userCache])
+        state.categoryResults[.userCache] = CategoryResult(category: .userCache, items: [first, second],
+                                                          totalSize: first.size + second.size)
+        state.scanState = .completed
+        return (state, first, second)
+    }
+
     func testChangedResultRequiresFreshScanBeforeReviewOrRemoval() async throws {
         let fm = FileManager.default
         let fixture = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()

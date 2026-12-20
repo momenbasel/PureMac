@@ -119,11 +119,7 @@ struct ToolSwitcher: View {
             choose(section)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: section.tool.symbol)
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
+                ToolArtwork(section: section, size: 25)
                 Text(verbatim: section.localizedToolName)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

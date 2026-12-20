@@ -34,27 +34,22 @@ struct CategoryDetailView: View {
             }
             if case .cleaning(let progress) = appState.scanState {
                 HStack {
-                    Label(appState.isAuthorizingCleanup ? "Waiting for administrator approval" : "Cleaning",
-                          systemImage: appState.isAuthorizingCleanup ? "lock" : "trash")
-                        .font(.callout.weight(.medium))
-                    ProgressView(value: progress)
-                    Text(progress, format: .percent.precision(.fractionLength(0)))
-                        .font(.caption.monospacedDigit())
+                    if appState.isAuthorizingCleanup {
+                        Label("Authenticate with Touch ID or your password", systemImage: "lock")
+                        Spacer()
+                    } else {
+                        Label("Cleaning", systemImage: "trash")
+                        ProgressView(value: progress)
+                        Text(progress, format: .percent.precision(.fractionLength(0)))
+                            .font(.caption.monospacedDigit())
+                    }
                 }
+                .font(.callout.weight(.medium))
                 .padding(.horizontal, 20)
                 .padding(.bottom, 10)
             }
             if appState.lastCleanupCategory == category, let receipt = appState.lastCleanupReceipt {
-                if result?.items.isEmpty != false {
-                    ScrollView { CleanupReceiptView(receipt: receipt).padding(28) }
-                } else {
-                    DisclosureGroup("Cleanup receipt", isExpanded: $showingReceipt) {
-                        ScrollView { CleanupReceiptView(receipt: receipt).padding(.top, 8) }
-                            .frame(maxHeight: 210)
-                    }
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 12)
-                }
+                categoryReceipt(receipt)
             }
             if let result, !result.items.isEmpty {
                 let summary = selectionSummary(for: result.items, visibleIDs: ready?.ids)
@@ -104,6 +99,35 @@ struct CategoryDetailView: View {
             showingReceipt = false
             filter = CleanupReviewFilter()
             pendingReview = nil
+        }
+    }
+
+    @ViewBuilder
+    private func categoryReceipt(_ receipt: CleanupReceipt) -> some View {
+        let title: LocalizedStringKey = appState.lastCleanupHadFailures ? "Some items need attention" : "Cleanup complete"
+        let status = Label(title, systemImage: appState.lastCleanupHadFailures ? "info.circle" : "checkmark.circle")
+        if result?.items.isEmpty != false {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    status.font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    CleanupReceiptView(receipt: receipt)
+                }
+                .padding(20)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                InlineDisclosure(isExpanded: $showingReceipt) {
+                    Text("Cleanup receipt")
+                    Spacer()
+                    status.font(.callout).foregroundStyle(.secondary)
+                }
+                if showingReceipt {
+                    ScrollView { CleanupReceiptView(receipt: receipt) }
+                        .frame(maxHeight: 210)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
         }
     }
 

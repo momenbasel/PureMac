@@ -173,16 +173,13 @@ final class SystemMonitor: ObservableObject {
 
     private func sampleDisk() {
         let url = URL(fileURLWithPath: NSHomeDirectory())
-        guard let values = try? url.resourceValues(forKeys: [
-            .volumeTotalCapacityKey,
-            .volumeAvailableCapacityForImportantUsageKey,
-        ]) else { return }
-
-        if let total = values.volumeTotalCapacity {
-            diskTotal = Int64(total)
+        guard let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]),
+              let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacityForImportantUsage else {
+            diskTotal = 0
+            diskUsed = 0
+            return
         }
-        if let available = values.volumeAvailableCapacityForImportantUsage {
-            diskUsed = max(0, diskTotal - available)
-        }
+        diskTotal = Int64(total)
+        diskUsed = max(0, diskTotal - available)
     }
 }

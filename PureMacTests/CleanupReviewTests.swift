@@ -276,6 +276,69 @@ final class CleanupPutBackTests: XCTestCase {
 }
 
 final class DashboardResultIndexTests: XCTestCase {
+    @MainActor
+    func testBulkSelectionCoversAllMatchesAndRespectsIndividualChoices() async throws {
+        let files = FileManager.default
+        let home = files.temporaryDirectory.appendingPathComponent("PureMac-Selection-" + UUID().uuidString)
+        let caches = home.appendingPathComponent("Library/Caches")
+        let sessions = home.appendingPathComponent("Library/HTTPStorages")
+        try files.createDirectory(at: caches, withIntermediateDirectories: true)
+        addTeardownBlock { try files.removeItem(at: home) }
+        try files.createDirectory(at: sessions, withIntermediateDirectories: true)
+        let contents = Data(repeating: 1, count: 8192)
+        for index in 1...21 {
+            try contents.write(to: caches.appendingPathComponent("Target-\(index)"))
+        }
+        try contents.write(to: caches.appendingPathComponent("Outside"))
+        try contents.write(to: sessions.appendingPathComponent("Target-session"))
+
+        let category = await ScanEngine(homeDirectory: home).scanCategory(.userCache)
+        let state = AppState(performStartupTasks: false, homeDirectory: home)
+        state.categoryResults[.userCache] = category
+        state.scanState = .completed
+        let key = DashboardSearchKey(categories: [category.id], scope: .userCache, text: "Target")
+        let lookup = await DashboardResultIndex().match(key: key, categories: [category])
+        let matches = try XCTUnwrap(lookup)
+        let items = matches.items
+        XCTAssertEqual(items.count, 22)
+        let session = try XCTUnwrap(items.first { $0.name == "Target-session" })
+        let cache = try XCTUnwrap(items.first { $0.name == "Target-1" })
+        let outside = try XCTUnwrap(category.items.first { $0.name == "Outside" })
+        XCTAssertTrue(session.selectOnlyByHand)
+        XCTAssertTrue(DashboardBulkSelection(items: [session], selection: state.cleanupRowSelection).isDisabled)
+
+        state.itemBinding(for: cache).wrappedValue = false
+        let mixed = DashboardBulkSelection(items: items, selection: state.cleanupRowSelection)
+        XCTAssertEqual(mixed.count, 20)
+        XCTAssertFalse(mixed.allSelected)
+        XCTAssertFalse(mixed.isDisabled)
+        state.setSelection(true, for: items)
+        let all = DashboardBulkSelection(items: items, selection: state.cleanupRowSelection)
+        XCTAssertEqual(all.count, 21)
+        XCTAssertTrue(all.allSelected)
+        XCTAssertFalse(state.isItemSelected(session))
+
+        state.itemBinding(for: session).wrappedValue = true
+        XCTAssertTrue(DashboardBulkSelection(items: [session], selection: state.cleanupRowSelection).allSelected)
+        let selected = DashboardReviewRows(categories: [category], matches: matches, selectedOnly: true,
+                                           isSelected: state.cleanupRowSelection.isSelected)
+        XCTAssertEqual(selected.hiddenSelected, 1)
+        state.setSelection(false, for: selected.visible)
+        let cleared = DashboardBulkSelection(items: items, selection: state.cleanupRowSelection)
+        XCTAssertEqual(cleared.count, 0)
+        XCTAssertFalse(cleared.isDisabled)
+        XCTAssertTrue(state.isItemSelected(outside))
+    }
+
+    func testBulkSelectionIgnoresUnavailableRows() {
+        let item = CleanableItem(name: "Changed", path: "/fixture", size: 100, category: .userCache, isSelected: true, lastModified: nil)
+        let selection = CleanupRowSelection(selected: [], deselected: [], unavailable: [item.id])
+        let summary = DashboardBulkSelection(items: [item], selection: selection)
+        XCTAssertTrue(summary.isDisabled)
+        XCTAssertFalse(summary.allSelected)
+        XCTAssertEqual(summary.count, 0)
+    }
+
     func testReturningToSameScanKeepsWindowFiltersAndNewScanClearsThem() {
         let filters = DashboardResultsFilters()
         let scanDate = Date(timeIntervalSince1970: 1_000)

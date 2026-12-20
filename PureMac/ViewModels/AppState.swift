@@ -52,6 +52,8 @@ final class AppState: ObservableObject {
     let languageAtLaunch = AppLanguage.current
     @Published var settingsNeedLanguageRestart = false
     @Published var showUpdateSettings = false
+    @Published var showMenuBarSettings = false
+    @Published var requestedSection: AppSection?
     @Published var deviceBackupRemovalInProgress = false
     @Published var deviceBackupRemovalResult: DeviceBackupRemovalResult?
     var canRemoveDeviceBackups: Bool {
@@ -758,8 +760,9 @@ final class AppState: ObservableObject {
             get: { [weak self] in
                 self?.isItemSelected(item) ?? false
             },
-            set: { [weak self] _ in
-                self?.toggleItem(item)
+            set: { [weak self] selected in
+                guard let self, self.isItemSelected(item) != selected else { return }
+                self.toggleItem(item)
             }
         )
     }
@@ -831,10 +834,11 @@ final class AppState: ObservableObject {
     // MARK: - Disk Info
 
     func loadDiskInfo() {
-        Task {
-            let info = await scanEngine.getDiskInfo()
-            self.diskInfo = info
-        }
+        Task { await refreshDiskInfo() }
+    }
+
+    func refreshDiskInfo() async {
+        diskInfo = await scanEngine.getDiskInfo()
     }
 
     // MARK: - Scanning
@@ -1116,6 +1120,8 @@ final class AppState: ObservableObject {
         scanGeneration = generation
         unattendedScanGeneration = NSApp.isActive ? nil : generation
         scanWasCancelled = false
+        lastCleanupCategory = nil
+        totalFreedSpace = 0
         clearSelectionState()
         categoryResults = [:]
         totalJunkSize = 0

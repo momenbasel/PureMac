@@ -111,6 +111,7 @@ struct PerformanceView: View {
 
     private var header: some View {
         HStack {
+            ToolArtwork(section: .performance, size: 49)
             Text("Performance")
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -182,8 +183,15 @@ struct PerformanceView: View {
     }
 
     private func startupSection(_ items: [PerformanceStartupItem]) -> some View {
-        DisclosureGroup(isExpanded: $startupExpanded) {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            InlineDisclosure(isExpanded: $startupExpanded) {
+                Text("Startup and background items").font(.headline)
+                Spacer()
+                Text(String(format: String(localized: "%lld found"), Int64(items.count)))
+                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("performance.startupDisclosure")
+            if startupExpanded {
                 HStack {
                     Text("Launch agents and daemons installed outside macOS system folders")
                         .font(.callout).foregroundStyle(.secondary)
@@ -201,16 +209,7 @@ struct PerformanceView: View {
                     }
                 }
             }
-            .padding(.top, 8)
-        } label: {
-            HStack {
-                Text("Startup and background items").font(.headline)
-                Spacer()
-                Text(String(format: String(localized: "%lld found"), Int64(items.count)))
-                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            }
         }
-        .accessibilityIdentifier("performance.startupDisclosure")
     }
 
     private func snapshotsSection(_ snapshots: [PerformanceSnapshot]) -> some View {
@@ -342,14 +341,13 @@ private struct PerformanceResources: View {
             }
 
             Divider().padding(.vertical, 4)
-            DisclosureGroup(isExpanded: $expanded.animation(motionEnabled ? .easeInOut(duration: 0.18) : nil)) {
-                if expanded {
-                    ProcessResourcesView(isActive: isActive)
-                }
-            } label: {
+            InlineDisclosure(isExpanded: $expanded) {
                 Text("Apps and processes").font(.headline)
             }
             .accessibilityIdentifier("performance.resourcesDisclosure")
+            if expanded {
+                ProcessResourcesView(isActive: isActive)
+            }
         }
         .onReceive(monitor.$latestReading.compactMap { $0 }) { reading in
             guard isActive else { return }

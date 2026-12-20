@@ -150,6 +150,46 @@ final class StorageExplorerTests: XCTestCase {
 
         XCTAssertEqual(FileSizeCalculator.size(of: temporaryRoot), originalBytes)
         XCTAssertEqual(FileSizeCalculator.directorySize(of: temporaryRoot, includeHidden: true), originalBytes + hiddenBytes)
+        XCTAssertEqual(FileSizeCalculator.removalSize(of: temporaryRoot), originalBytes + hiddenBytes)
+    }
+
+    func testProtectedRemovalMeasuresBundleAndRejectsChangedOrCancelledReview() async throws {
+        let bundle = temporaryRoot.appendingPathComponent("Example.app", isDirectory: true)
+        let payload = bundle.appendingPathComponent("Contents/.data")
+        try FileManager.default.createDirectory(at: payload.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 131_072).write(to: payload)
+        var file = AppRemovalFile(bundle)
+        file.outcome = .needsAdmin
+        let bytes = await file.protectedRemovalSize()
+        XCTAssertEqual(bytes, try allocatedBytes(at: payload))
+
+        let cancelled = await Task { [file] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await file.protectedRemovalSize()
+        }.value
+        XCTAssertNil(cancelled)
+
+        try FileManager.default.moveItem(at: bundle, to: temporaryRoot.appendingPathComponent("Old.app"))
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+        let changed = await file.protectedRemovalSize()
+        XCTAssertNil(changed)
+    }
+
+    func testRemovalSizeWithholdsPartialTotalsAndSkipsSymlinks() throws {
+        let locked = temporaryRoot.appendingPathComponent("Locked", isDirectory: true)
+        let visible = temporaryRoot.appendingPathComponent("Visible")
+        let link = temporaryRoot.appendingPathComponent("Link")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
+        try Data(repeating: 1, count: 65_536).write(to: visible)
+        try Data(repeating: 2, count: 65_536).write(to: locked.appendingPathComponent("Hidden"))
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: locked)
+        XCTAssertNil(FileSizeCalculator.removalSize(of: link))
+        XCTAssertEqual(chmod(locked.path, 0), 0)
+        defer { _ = chmod(locked.path, S_IRWXU) }
+
+        XCTAssertNil(FileSizeCalculator.removalSize(of: locked))
+        XCTAssertNil(FileSizeCalculator.removalSize(of: temporaryRoot))
+        XCTAssertEqual(FileSizeCalculator.directorySize(of: temporaryRoot), try allocatedBytes(at: visible))
     }
 
     func testFullClonesStayVisibleAndShareAnAllocationWhileModifiedClonesAreMeasuredSeparately() async throws {
@@ -172,6 +212,7 @@ final class StorageExplorerTests: XCTestCase {
         let expected = try allocatedBytes(at: original) + allocatedBytes(at: modified)
 
         XCTAssertEqual(FileSizeCalculator.directorySize(of: temporaryRoot), expected)
+        XCTAssertEqual(FileSizeCalculator.removalSize(of: temporaryRoot), expected)
         let result = try await StorageExplorer().scan(at: temporaryRoot)
         XCTAssertEqual(result.totalAllocatedSize, expected)
         XCTAssertEqual(result.fileCount, 3)

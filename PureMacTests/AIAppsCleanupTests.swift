@@ -57,6 +57,8 @@ final class AIAppsCleanupTests: XCTestCase {
         let conversations = try XCTUnwrap(scan.items.first { $0.path.hasSuffix("/.lmstudio/conversations") })
         XCTAssertFalse(history.isSelected)
         XCTAssertFalse(conversations.isSelected)
+        XCTAssertTrue(history.selectOnlyByHand)
+        XCTAssertTrue(conversations.selectOnlyByHand)
 
         let result = await CleaningEngine(homeDirectory: fixtureHome).cleanCategory(scan) { _ in }
 

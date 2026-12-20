@@ -79,11 +79,12 @@ struct AppFilesView: View {
         }
         .task(id: appState.discoveredFiles) {
             let urls = appState.discoveredFiles
+            sizeCache = [:]
             let task = Task.detached(priority: .utility) {
                 var sizes: [URL: Int64] = [:]
                 for url in urls {
                     guard !Task.isCancelled else { break }
-                    sizes[url] = FileSizeCalculator.size(of: url)
+                    sizes[url] = FileSizeCalculator.removalSize(of: url)
                 }
                 return sizes
             }

@@ -101,8 +101,7 @@ struct AppUpdatesView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
-
-
+            ToolArtwork(section: .appUpdates, size: 49)
             VStack(alignment: .leading, spacing: 4) {
                 Text("App Updates")
                     .font(.title.weight(.semibold))

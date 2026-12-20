@@ -111,7 +111,7 @@ enum ProcessResourceMath {
     }
 }
 
-private struct ProcessResourceSample: Sendable {
+struct ProcessResourceSample: Sendable {
     let consumers: [ProcessResourceConsumer]
     let protectedProcessCount: Int
     let changedProcessCount: Int
@@ -121,7 +121,7 @@ private struct ProcessResourceSample: Sendable {
 
 /// A serial actor keeps all libproc calls and counter bookkeeping off the UI
 /// thread. No subprocess, elevated privileges or process-control APIs are used.
-private actor ProcessResourceSampler {
+actor ProcessResourceSampler {
     private var previous: [String: ProcessResourceReading] = [:]
     // XNU fill_taskprocinfo returns Mach absolute ticks, not nanoseconds:
     // https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c

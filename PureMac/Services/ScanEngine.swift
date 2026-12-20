@@ -57,6 +57,14 @@ actor ScanEngine {
     ) async -> CategoryResult {
         self.onPath = onPath
         defer { self.onPath = nil }
+        var result = await scanItems(in: category)
+        for index in result.items.indices where !result.items[index].isSelected {
+            result.items[index].selectOnlyByHand = true
+        }
+        return result
+    }
+
+    private func scanItems(in category: CleaningCategory) async -> CategoryResult {
         switch category {
         case .smartScan:
             return CategoryResult(category: category, items: [], totalSize: 0)
@@ -296,10 +304,7 @@ actor ScanEngine {
 
         for path in mailPaths {
             let scanned = scanDirectory(path: path, category: .mailAttachments, recursive: true, maxDepth: 3, isSelected: false)
-            for var item in scanned {
-                item.selectOnlyByHand = true
-                items.append(item)
-            }
+            items.append(contentsOf: scanned)
         }
 
         let totalSize = items.reduce(0) { $0 + $1.size }
@@ -760,8 +765,7 @@ actor ScanEngine {
                 size: size,
                 category: .devToolCaches,
                 isSelected: isSelected,
-                lastModified: fileModDate(path: path),
-                selectOnlyByHand: !root.selectedByDefault
+                lastModified: fileModDate(path: path)
             ))
         }
 
