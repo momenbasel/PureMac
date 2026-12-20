@@ -144,8 +144,12 @@ struct MainWindow: View {
 
     private var sidebar: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+            // A native sidebar List, not a ScrollView: when the app is built against an
+            // older SDK, macOS runs it in compatibility mode and draws a ScrollView sidebar
+            // below the toolbar while hit-testing it as if it started under the toolbar,
+            // so every click lands on the row above.
+            List {
+                Group {
                     collapsibleSectionHeader("Care", isExpanded: $careExpanded)
                     if careExpanded {
                         navRow(.cleaning(.smartScan), badge: dashboardBadge)
@@ -170,9 +174,8 @@ struct MainWindow: View {
                         cleanupGroup("Developer Cleanup", symbol: "wrench.and.screwdriver", categories: Self.advancedCategories, expanded: $advancedToolsExpanded)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
             }
+            .listStyle(.sidebar)
             .onChange(of: navigation.current) { section in
                 guard section != .settings else { return }
                 DispatchQueue.main.async { proxy.scrollTo(section) }
@@ -216,6 +219,7 @@ struct MainWindow: View {
             Image(systemName: symbol).frame(width: 19).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(title).lineLimit(2)
         }
+        .sidebarRow()
         if expanded.wrappedValue {
             ForEach(categories) { category in
                 navRow(.cleaning(category), badge: sizeBadge(for: category))
@@ -250,6 +254,7 @@ struct MainWindow: View {
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(LocalizedStringKey(isExpanded.wrappedValue ? "Expanded" : "Collapsed")))
         .accessibilityAddTraits(.isHeader)
+        .sidebarRow()
     }
 
     private func navRow(_ section: AppSection, badge: String? = nil) -> some View {
@@ -295,6 +300,7 @@ struct MainWindow: View {
         .accessibilityIdentifier("sidebar.\(section.tool.id)")
         .accessibilityAddTraits(selectedSection == section ? .isSelected : [])
         .id(section)
+        .sidebarRow()
     }
 
     private func sections(includingCollapsed: Bool) -> [AppSection] {
@@ -530,5 +536,14 @@ private struct ToolReturnFocus {
     func restore() {
         guard let window, let view, view.window === window else { return }
         window.makeFirstResponder(view)
+    }
+}
+
+private extension View {
+    /// Keeps the hand-drawn sidebar rows looking as they did in the ScrollView layout.
+    func sidebarRow() -> some View {
+        listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 }
