@@ -12,7 +12,9 @@ final class DuplicateFinderViewModel: ObservableObject {
 
     private let finder: DuplicateFinder
     @Published private(set) var state: ScreenState = .idle
-    @Published private(set) var result: DuplicateScanResult?
+    @Published private(set) var result: DuplicateScanResult? {
+        didSet { rebuildListRows() }
+    }
     @Published private(set) var selectedFolder: URL?
     @Published private(set) var progress = DuplicateScanProgress(
         phase: .discovering,
@@ -22,8 +24,18 @@ final class DuplicateFinderViewModel: ObservableObject {
         bytesHashed: 0,
         currentURL: nil
     )
-    @Published var selectedIDs: Set<URL> = []
-    @Published var expandedGroupIDs: Set<String> = []
+    /// Change only through the selection methods below, which keep the totals in step.
+    @Published private(set) var selectedIDs: Set<URL> = []
+    /// Bytes selected. Every file in a group has the group's size, so this updates per click.
+    private(set) var selectedSize: Int64 = 0
+    /// Groups whose copies (every file but the keeper) are all selected.
+    private var fullySelectedGroupIDs: Set<String> = []
+    @Published var expandedGroupIDs: Set<String> = [] {
+        didSet { rebuildListRows() }
+    }
+    /// One entry per list row: a header per group, plus the files of expanded groups.
+    /// Kept flat so the List sees one view per element and updates only visible rows.
+    private(set) var listRows: [DuplicateListRow] = []
     private var scanGeneration = UUID()
     private(set) var scanTask: Task<Void, Never>?
     private(set) var trashTask: Task<Void, Never>?
@@ -34,40 +46,97 @@ final class DuplicateFinderViewModel: ObservableObject {
         self.finder = finder
     }
 
-    var selectedSize: Int64 {
-        guard let result else { return 0 }
-        return result.groups
-            .flatMap(\.files)
-            .filter { selectedIDs.contains($0.url) }
-            .reduce(0) { $0 + $1.size }
+    func groupCandidatesSelected(_ group: DuplicateGroup) -> Bool {
+        fullySelectedGroupIDs.contains(group.id)
     }
 
-    func groupCandidatesSelected(_ group: DuplicateGroup) -> Bool {
-        group.files.dropFirst().allSatisfy { selectedIDs.contains($0.url) }
+    func isSelected(_ url: URL) -> Bool {
+        selectedIDs.contains(url)
     }
 
     func toggleGroupSelection(_ group: DuplicateGroup) {
         guard !isMovingToTrash, let group = result?.groups.first(where: { $0.id == group.id }) else { return }
-        let candidateIDs = Set(group.files.dropFirst().map(\.url))
-        if candidateIDs.isSubset(of: selectedIDs) {
-            selectedIDs.subtract(candidateIDs)
+        var selection = selectedIDs
+        if fullySelectedGroupIDs.contains(group.id) {
+            for file in group.files.dropFirst() where selection.remove(file.url) != nil {
+                selectedSize -= group.fileSize
+            }
+            fullySelectedGroupIDs.remove(group.id)
         } else {
-            selectedIDs.formUnion(candidateIDs)
+            for file in group.files.dropFirst() where selection.insert(file.url).inserted {
+                selectedSize += group.fileSize
+            }
+            fullySelectedGroupIDs.insert(group.id)
         }
+        selectedIDs = selection
+    }
+
+    func setSelected(_ url: URL, in group: DuplicateGroup, _ selected: Bool) {
+        guard !isMovingToTrash, let group = result?.groups.first(where: { $0.id == group.id }),
+              url != group.keeper.url, group.contains(url) else { return }
+        var selection = selectedIDs
+        if selected {
+            guard selection.insert(url).inserted else { return }
+            selectedSize += group.fileSize
+        } else {
+            guard selection.remove(url) != nil else { return }
+            selectedSize -= group.fileSize
+        }
+        selectedIDs = selection
+        refreshFullySelected(group)
     }
 
     func selectAllCopies() {
-        guard !isMovingToTrash, let groups = result?.groups else { return }
-        selectedIDs = Set(groups.flatMap { $0.files.dropFirst().map(\.url) })
+        guard !isMovingToTrash, let result else { return }
+        fullySelectedGroupIDs = Set(result.groups.map(\.id))
+        selectedSize = result.reclaimableSize
+        selectedIDs = Set(result.groups.flatMap { $0.files.dropFirst().map(\.url) })
+    }
+
+    func clearSelection() {
+        guard !isMovingToTrash else { return }
+        resetSelection()
     }
 
     func keep(_ url: URL, in groupID: String) {
         guard !isMovingToTrash, var updated = result,
               let index = updated.groups.firstIndex(where: { $0.id == groupID }),
               let group = updated.groups[index].keeping(url) else { return }
-        selectedIDs.remove(url)
+        if selectedIDs.contains(url) {
+            selectedIDs.remove(url)
+            selectedSize -= group.fileSize
+        }
         updated.groups[index] = group
         result = updated
+        refreshFullySelected(group)
+    }
+
+    private func refreshFullySelected(_ group: DuplicateGroup) {
+        if group.files.dropFirst().allSatisfy({ selectedIDs.contains($0.url) }) {
+            fullySelectedGroupIDs.insert(group.id)
+        } else {
+            fullySelectedGroupIDs.remove(group.id)
+        }
+    }
+
+    private func resetSelection() {
+        selectedSize = 0
+        fullySelectedGroupIDs.removeAll()
+        if !selectedIDs.isEmpty { selectedIDs.removeAll() }
+    }
+
+    /// Full recount, for the rare changes that touch many groups at once.
+    private func recountSelection() {
+        let groups = result?.groups ?? []
+        var size: Int64 = 0
+        var full: Set<String> = []
+        for group in groups {
+            let selectedCopies = group.files.dropFirst().filter { selectedIDs.contains($0.url) }.count
+            size += Int64(selectedCopies) * group.fileSize
+            if selectedCopies == group.files.count - 1 { full.insert(group.id) }
+        }
+        selectedSize = size
+        fullySelectedGroupIDs = full
     }
 
     func cancelScan() {
@@ -79,7 +148,7 @@ final class DuplicateFinderViewModel: ObservableObject {
     }
 
     func leaveReview() {
-        if !selectedIDs.isEmpty { selectedIDs.removeAll() }
+        resetSelection()
         trashTask?.cancel()
     }
 
@@ -90,7 +159,7 @@ final class DuplicateFinderViewModel: ObservableObject {
         let generation = UUID()
         scanGeneration = generation
         selectedFolder = folder.standardizedFileURL
-        selectedIDs.removeAll()
+        resetSelection()
         expandedGroupIDs.removeAll()
         result = nil
         progress = DuplicateScanProgress(
@@ -155,7 +224,7 @@ final class DuplicateFinderViewModel: ObservableObject {
             var failures: [String] = []
             for group in currentResult.groups {
                 if Task.isCancelled { break }
-                let groupSelection = selectionSnapshot.filter { group.contains($0) }
+                let groupSelection = Set(group.files.lazy.map(\.url).filter { selectionSnapshot.contains($0) })
                 guard !groupSelection.isEmpty else { continue }
                 do {
                     let report = try await finder.moveToTrash(group: group, selectedIDs: groupSelection)
@@ -210,12 +279,48 @@ final class DuplicateFinderViewModel: ObservableObject {
             bytesHashed: currentResult.bytesHashed
         )
         selectedIDs.subtract(movedIDs)
+        recountSelection()
         expandedGroupIDs.formIntersection(Set(remainingGroups.map(\.id)))
+    }
+
+    private func rebuildListRows() {
+        guard let groups = result?.groups else {
+            listRows = []
+            return
+        }
+        var rows: [DuplicateListRow] = []
+        rows.reserveCapacity(groups.count)
+        for group in groups {
+            rows.append(DuplicateListRow(
+                id: "group:" + group.id,
+                group: group,
+                file: nil,
+                title: group.keeper.url.lastPathComponent
+            ))
+            guard expandedGroupIDs.contains(group.id) else { continue }
+            for file in group.files {
+                rows.append(DuplicateListRow(
+                    id: "file:" + group.id + ":" + file.url.path,
+                    group: group,
+                    file: file,
+                    title: file.url.lastPathComponent
+                ))
+            }
+        }
+        listRows = rows
     }
 
     private func format(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
+}
+
+struct DuplicateListRow: Identifiable {
+    let id: String
+    let group: DuplicateGroup
+    /// nil for the group header row.
+    let file: DuplicateFile?
+    let title: String
 }
 
 struct DuplicateFinderView: View {
@@ -399,14 +504,13 @@ struct DuplicateFinderView: View {
             .padding(.vertical, 9)
             Divider()
             List {
-                ForEach(result.groups) { group in
-                    groupHeader(group)
-                        .listRowBackground(Color.primary.opacity(0.045))
-                    if model.expandedGroupIDs.contains(group.id) {
-                        ForEach(group.files) { file in
-                            fileRow(file, in: group)
-                                .listRowSeparator(.visible)
-                        }
+                ForEach(model.listRows) { row in
+                    if let file = row.file {
+                        fileRow(file, in: row.group)
+                            .listRowSeparator(.visible)
+                    } else {
+                        groupHeader(row)
+                            .listRowBackground(Color.primary.opacity(0.045))
                     }
                 }
                 if !result.skippedFiles.isEmpty {
@@ -418,38 +522,20 @@ struct DuplicateFinderView: View {
         }
     }
 
-    private func groupHeader(_ group: DuplicateGroup) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                toggleExpanded(group)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(model.expandedGroupIDs.contains(group.id) ? .degrees(90) : .zero)
-                        .frame(width: 12)
-                    Text(group.keeper.url.lastPathComponent)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.expandedGroupIDs.contains(group.id) ? "Collapse duplicate group" : "Expand duplicate group")
-            .accessibilityValue(Text(verbatim: group.keeper.url.lastPathComponent))
-            Text("\(group.files.count) exact copies · \(format(group.fileSize)) each")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Button(model.groupCandidatesSelected(group) ? "Clear" : "Select copies") {
-                model.toggleGroupSelection(group)
-            }
-            .controlSize(.small)
-            .disabled(model.isMovingToTrash)
-        }
-        .padding(.vertical, 3)
+    private func groupHeader(_ row: DuplicateListRow) -> some View {
+        let group = row.group
+        return DuplicateGroupHeader(
+            title: row.title,
+            fileCount: group.files.count,
+            fileSize: group.fileSize,
+            isExpanded: model.expandedGroupIDs.contains(group.id),
+            copiesSelected: model.groupCandidatesSelected(group),
+            isDisabled: model.isMovingToTrash,
+            motionEnabled: motionEnabled,
+            toggleExpanded: { toggleExpanded(group) },
+            toggleSelection: { model.toggleGroupSelection(group) }
+        )
+        .equatable()
     }
 
     private func fileRow(_ file: DuplicateFile, in group: DuplicateGroup) -> some View {
@@ -461,7 +547,7 @@ struct DuplicateFinderView: View {
                     .frame(width: 18)
                     .accessibilityLabel("Protected copy")
             } else {
-                Toggle("", isOn: selectionBinding(for: file.url))
+                Toggle("", isOn: selectionBinding(for: file.url, in: group))
                     .labelsHidden()
                     .toggleStyle(.checkbox)
                     .frame(width: 18)
@@ -581,7 +667,7 @@ struct DuplicateFinderView: View {
             Button("Select All Copies") { model.selectAllCopies() }
                 .disabled(model.isMovingToTrash)
             if !model.selectedIDs.isEmpty {
-                Button("Clear Selection") { model.selectedIDs.removeAll() }
+                Button("Clear Selection") { model.clearSelection() }
                     .disabled(model.isMovingToTrash)
             }
             Button(role: .destructive) {
@@ -610,16 +696,10 @@ struct DuplicateFinderView: View {
         }
     }
 
-    private func selectionBinding(for url: URL) -> Binding<Bool> {
+    private func selectionBinding(for url: URL, in group: DuplicateGroup) -> Binding<Bool> {
         Binding(
-            get: { model.selectedIDs.contains(url) },
-            set: { selected in
-                if selected {
-                    model.selectedIDs.insert(url)
-                } else {
-                    model.selectedIDs.remove(url)
-                }
-            }
+            get: { model.isSelected(url) },
+            set: { model.setSelected(url, in: group, $0) }
         )
     }
 
@@ -658,6 +738,64 @@ struct DuplicateFinderView: View {
 
     private func format(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+/// A group's header row. Equatable on its displayed values, so SwiftUI skips the
+/// body of every header a click did not change.
+///
+/// `==` ignores the closures, so a skipped header keeps the closures from an
+/// earlier render. Anything those closures read besides the group must be a
+/// compared field, as `motionEnabled` is for `toggleExpanded`.
+private struct DuplicateGroupHeader: View, Equatable {
+    let title: String
+    let fileCount: Int
+    let fileSize: Int64
+    let isExpanded: Bool
+    let copiesSelected: Bool
+    let isDisabled: Bool
+    let motionEnabled: Bool
+    let toggleExpanded: () -> Void
+    let toggleSelection: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title
+            && lhs.fileCount == rhs.fileCount
+            && lhs.fileSize == rhs.fileSize
+            && lhs.isExpanded == rhs.isExpanded
+            && lhs.copiesSelected == rhs.copiesSelected
+            && lhs.isDisabled == rhs.isDisabled
+            && lhs.motionEnabled == rhs.motionEnabled
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: toggleExpanded) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(isExpanded ? .degrees(90) : .zero)
+                        .frame(width: 12)
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? "Collapse duplicate group" : "Expand duplicate group")
+            .accessibilityValue(Text(verbatim: title))
+            Text("\(fileCount) exact copies · \(ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)) each")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button(copiesSelected ? "Clear" : "Select copies", action: toggleSelection)
+                .controlSize(.small)
+                .disabled(isDisabled)
+        }
+        .padding(.vertical, 3)
     }
 }
 
