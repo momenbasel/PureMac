@@ -190,143 +190,251 @@ actor DuplicateFinder {
         guard !Self.isSymbolicLink(at: folder), !Self.isPackage(at: folder), !Self.isCloudPlaceholder(at: folder) else {
             throw DuplicateFinderError.invalidFolder(folder.path)
         }
+        var throttle = DuplicateProgressThrottle()
+        var discovery = try await discover(in: folder, throttle: &throttle, progress: progress)
+        try Task.checkCancellation()
+        let candidates = discovery.candidatesBySize
+            .filter { $0.value.count > 1 }
+            .values
+            .flatMap { $0 }
+            .sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        var hashing = HashingState(filesInspected: discovery.filesInspected, filesToHash: candidates.count)
+        await progress(hashing.progress(currentURL: candidates.first?.url))
+        throttle = DuplicateProgressThrottle()
+        _ = throttle.shouldSend(force: true)
+
+        try await hash(candidates, state: &hashing, throttle: &throttle, progress: progress)
+        await progress(hashing.progress(currentURL: candidates.last?.url))
+        discovery.skipped += hashing.skipped
+
+        let uniqueSkipped = Dictionary(grouping: discovery.skipped, by: \.id)
+            .compactMap { $0.value.first }
+            .sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        return DuplicateScanResult(
+            folder: folder,
+            groups: Self.groups(from: hashing.filesByDigest),
+            skippedFiles: uniqueSkipped,
+            filesInspected: discovery.filesInspected,
+            bytesHashed: hashing.bytesHashed
+        )
+    }
+
+    private struct Discovery {
         var candidatesBySize: [Int64: [Candidate]] = [:]
-        var seenPhysicalFiles: [DuplicatePhysicalFileID: URL] = [:]
         var skipped: [DuplicateSkippedFile] = []
         var filesInspected = 0
-        let keys: [URLResourceKey] = [
-            .isDirectoryKey,
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-            .isPackageKey,
-            .isUbiquitousItemKey,
-            .ubiquitousItemDownloadingStatusKey,
-            .contentModificationDateKey
-        ]
+    }
+
+    private enum Entry {
+        case skipped(DuplicateSkipReason)
+        case regularFile(DuplicateFileIdentity, modifiedAt: Date?)
+        case other
+    }
+
+    /// Prefetched for every entry. The iCloud and File Provider keys cost about
+    /// 45 µs per file, so they are read only for folders here and for files
+    /// just before they are hashed.
+    private static let discoveryKeys: [URLResourceKey] = [
+        .isPackageKey,
+        .contentModificationDateKey
+    ]
+
+    /// Walks the folder and buckets regular files by size. Resource values
+    /// come from the enumerator's prefetch, and one lstat per entry gives the
+    /// type, identity, and flags.
+    private func discover(
+        in folder: URL,
+        throttle: inout DuplicateProgressThrottle,
+        progress: ProgressHandler
+    ) async throws -> Discovery {
+        var discovery = Discovery()
+        var enumeratorErrors: [DuplicateSkippedFile] = []
+        var seenPhysicalFiles: [DuplicatePhysicalFileID: URL] = [:]
         guard let enumerator = fileManager.enumerator(
             at: folder,
-            includingPropertiesForKeys: keys,
+            includingPropertiesForKeys: Self.discoveryKeys,
             options: [.skipsPackageDescendants],
             errorHandler: { url, error in
-                skipped.append(DuplicateSkippedFile(
-                    url: url.standardizedFileURL,
-                    reason: .inaccessible,
-                    detail: error.localizedDescription
+                enumeratorErrors.append(DuplicateSkippedFile(
+                    url: url.standardizedFileURL, reason: .inaccessible, detail: error.localizedDescription
                 ))
                 return true
             }
         ) else {
             throw DuplicateFinderError.invalidFolder(folder.path)
         }
-
         while let url = enumerator.nextObject() as? URL {
             try Task.checkCancellation()
             let normalizedURL = url.standardizedFileURL
-            if Self.isSymbolicLink(at: normalizedURL) {
+            switch Self.entry(for: url, normalizedURL: normalizedURL) {
+            case .skipped(let reason):
                 enumerator.skipDescendants()
-                skipped.append(DuplicateSkippedFile(url: normalizedURL, reason: .symbolicLink, detail: nil))
+                discovery.skipped.append(DuplicateSkippedFile(url: normalizedURL, reason: reason, detail: nil))
                 continue
-            }
-            if Self.isPackage(at: normalizedURL) {
-                enumerator.skipDescendants()
-                skipped.append(DuplicateSkippedFile(url: normalizedURL, reason: .package, detail: nil))
+            case .other:
                 continue
+            case .regularFile(let identity, let modifiedAt):
+                discovery.filesInspected += 1
+                if let firstURL = seenPhysicalFiles[identity.physicalID] {
+                    discovery.skipped.append(DuplicateSkippedFile(
+                        url: normalizedURL,
+                        reason: .hardLink,
+                        detail: String(localized: "Shares storage with \(firstURL.lastPathComponent)")
+                    ))
+                } else {
+                    seenPhysicalFiles[identity.physicalID] = normalizedURL
+                    discovery.candidatesBySize[identity.size, default: []].append(
+                        Candidate(url: normalizedURL, identity: identity, modifiedAt: modifiedAt)
+                    )
+                }
             }
-            if Self.isCloudPlaceholder(at: normalizedURL) {
-                enumerator.skipDescendants()
-                skipped.append(DuplicateSkippedFile(url: normalizedURL, reason: .cloudPlaceholder, detail: nil))
-                continue
-            }
-            guard let identity = Self.identity(at: normalizedURL), Self.isRegularFile(at: normalizedURL) else {
-                continue
-            }
-
-            filesInspected += 1
-            if let firstURL = seenPhysicalFiles[identity.physicalID] {
-                skipped.append(DuplicateSkippedFile(
-                    url: normalizedURL,
-                    reason: .hardLink,
-                    detail: String(localized: "Shares storage with \(firstURL.lastPathComponent)")
-                ))
-            } else {
-                seenPhysicalFiles[identity.physicalID] = normalizedURL
-                let modifiedAt = try? normalizedURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                candidatesBySize[identity.size, default: []].append(Candidate(
-                    url: normalizedURL,
-                    identity: identity,
-                    modifiedAt: modifiedAt
-                ))
-            }
-
-            if filesInspected == 1 || filesInspected.isMultiple(of: 64) {
+            if throttle.shouldSend(force: discovery.filesInspected == 1) {
                 await progress(DuplicateScanProgress(
-                    phase: .discovering,
-                    filesInspected: filesInspected,
-                    filesToHash: 0,
-                    filesHashed: 0,
-                    bytesHashed: 0,
-                    currentURL: normalizedURL
+                    phase: .discovering, filesInspected: discovery.filesInspected,
+                    filesToHash: 0, filesHashed: 0, bytesHashed: 0, currentURL: normalizedURL
                 ))
             }
         }
+        discovery.skipped += enumeratorErrors
+        return discovery
+    }
 
-        try Task.checkCancellation()
-        let candidates = candidatesBySize
-            .filter { $0.value.count > 1 }
-            .values
-            .flatMap { $0 }
-            .sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
-        var filesByDigest: [DigestKey: [DuplicateFile]] = [:]
+    /// Classifies one enumerated URL. `url` carries the enumerator's prefetched
+    /// resource values. `normalizedURL` does not, so it is used only for paths.
+    private static func entry(for url: URL, normalizedURL: URL) -> Entry {
+        var information = stat()
+        guard lstat(normalizedURL.path, &information) == 0 else { return .other }
+        let type = information.st_mode & S_IFMT
+        if type == S_IFLNK { return .skipped(.symbolicLink) }
+        let values = try? url.resourceValues(forKeys: Set(discoveryKeys))
+        if values?.isPackage == true { return .skipped(.package) }
+        let cloudValues = type == S_IFDIR ? try? url.resourceValues(forKeys: cloudKeys) : nil
+        if isCloudPlaceholder(url: normalizedURL, flags: information.st_flags, values: cloudValues) {
+            return .skipped(.cloudPlaceholder)
+        }
+        guard type == S_IFREG else { return .other }
+        return .regularFile(identity(from: information), modifiedAt: values?.contentModificationDate)
+    }
+
+    private struct HashingState {
+        let filesInspected: Int
+        let filesToHash: Int
         var filesHashed = 0
         var bytesHashed: Int64 = 0
+        var filesByDigest: [DigestKey: [DuplicateFile]] = [:]
+        var skipped: [DuplicateSkippedFile] = []
 
-        await progress(DuplicateScanProgress(
-            phase: .hashing,
-            filesInspected: filesInspected,
-            filesToHash: candidates.count,
-            filesHashed: 0,
-            bytesHashed: 0,
-            currentURL: candidates.first?.url
-        ))
+        func progress(currentURL: URL?) -> DuplicateScanProgress {
+            DuplicateScanProgress(
+                phase: .hashing, filesInspected: filesInspected, filesToHash: filesToHash,
+                filesHashed: filesHashed, bytesHashed: bytesHashed, currentURL: currentURL
+            )
+        }
+    }
 
-        for candidate in candidates {
-            try Task.checkCancellation()
-            do {
-                let digest = try Self.hashFile(at: candidate.url)
-                if Self.identity(at: candidate.url) != candidate.identity {
-                    skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .changedDuringScan, detail: nil))
-                } else {
-                    let file = DuplicateFile(
-                        url: candidate.url,
-                        size: candidate.identity.size,
-                        modifiedAt: candidate.modifiedAt,
-                        digest: digest,
-                        identity: candidate.identity
-                    )
-                    filesByDigest[DigestKey(size: candidate.identity.size, digest: digest), default: []].append(file)
-                    bytesHashed += candidate.identity.size
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                skipped.append(DuplicateSkippedFile(
-                    url: candidate.url,
-                    reason: .unreadable,
-                    detail: error.localizedDescription
-                ))
+    private typealias HashOutcome = Result<DuplicateHasher.Digest, Error>
+
+    /// First-pass result. A cloud file that is not downloaded is never read,
+    /// because reading it would start a download.
+    private enum FirstPass: Sendable {
+        case cloudPlaceholder
+        case hashed(HashOutcome)
+    }
+
+    /// Hashes same-size candidates in two passes. The first pass reads up to
+    /// `DuplicateHasher.prefixLength` bytes of each file. Files whose first
+    /// bytes match no other file cannot be duplicates and stop there. The rest
+    /// are read in full, so every group's digest is the whole file's SHA-256.
+    private func hash(
+        _ candidates: [Candidate],
+        state: inout HashingState,
+        throttle: inout DuplicateProgressThrottle,
+        progress: ProgressHandler
+    ) async throws {
+        var needFullHash: [PrefixKey: [Candidate]] = [:]
+        try await DuplicateHasher.forEachConcurrently(candidates, work: { candidate -> FirstPass in
+            if Self.isCloudPlaceholder(at: candidate.url) { return .cloudPlaceholder }
+            return .hashed(Result { try DuplicateHasher.digest(of: candidate.url, limit: DuplicateHasher.prefixLength) })
+        }, collect: { candidate, firstPass in
+            guard case .hashed(let outcome) = firstPass else {
+                state.skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .cloudPlaceholder, detail: nil))
+                state.filesHashed += 1
+                return
             }
-            filesHashed += 1
-            await progress(DuplicateScanProgress(
-                phase: .hashing,
-                filesInspected: filesInspected,
-                filesToHash: candidates.count,
-                filesHashed: filesHashed,
-                bytesHashed: bytesHashed,
-                currentURL: candidate.url
+            if case .success(let digest) = outcome, !digest.coversWholeFile {
+                state.bytesHashed += digest.bytesRead
+                needFullHash[PrefixKey(size: candidate.identity.size, digest: digest.value), default: []].append(candidate)
+                return
+            }
+            try record(outcome, for: candidate, into: &state)
+            state.filesHashed += 1
+            if throttle.shouldSend() { await progress(state.progress(currentURL: candidate.url)) }
+        })
+
+        var fullPass: [Candidate] = []
+        for files in needFullHash.values {
+            if files.count > 1 {
+                fullPass += files
+            } else {
+                state.filesHashed += files.count
+            }
+        }
+        fullPass.sort { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+        // The prefix bytes were counted in the first pass.
+        let prefixBytes = Int64(DuplicateHasher.prefixLength)
+        try await DuplicateHasher.forEachConcurrently(fullPass, work: { candidate -> FirstPass in
+            // Checked again: the file may have been evicted since the first pass.
+            if Self.isCloudPlaceholder(at: candidate.url) { return .cloudPlaceholder }
+            return .hashed(Result { try DuplicateHasher.digest(of: candidate.url) })
+        }, collect: { candidate, pass in
+            guard case .hashed(let outcome) = pass else {
+                state.skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .cloudPlaceholder, detail: nil))
+                state.filesHashed += 1
+                return
+            }
+            try record(outcome, for: candidate, alreadyCounted: prefixBytes, into: &state)
+            state.filesHashed += 1
+            if throttle.shouldSend() { await progress(state.progress(currentURL: candidate.url)) }
+        })
+    }
+
+    private struct PrefixKey: Hashable {
+        let size: Int64
+        let digest: String
+    }
+
+    /// Files a fully read candidate under its digest, or records why it was skipped.
+    private func record(
+        _ outcome: HashOutcome,
+        for candidate: Candidate,
+        alreadyCounted: Int64 = 0,
+        into state: inout HashingState
+    ) throws {
+        switch outcome {
+        case .success(let digest):
+            if Self.identity(at: candidate.url) != candidate.identity {
+                state.skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .changedDuringScan, detail: nil))
+                return
+            }
+            state.bytesHashed += max(0, digest.bytesRead - alreadyCounted)
+            let file = DuplicateFile(
+                url: candidate.url,
+                size: candidate.identity.size,
+                modifiedAt: candidate.modifiedAt,
+                digest: digest.value,
+                identity: candidate.identity
+            )
+            state.filesByDigest[DigestKey(size: candidate.identity.size, digest: digest.value), default: []].append(file)
+        case .failure(let error):
+            if error is CancellationError { throw error }
+            state.skipped.append(DuplicateSkippedFile(
+                url: candidate.url, reason: .unreadable, detail: error.localizedDescription
             ))
         }
+    }
 
-        let groups = filesByDigest.values
+    private static func groups(from filesByDigest: [DigestKey: [DuplicateFile]]) -> [DuplicateGroup] {
+        filesByDigest.values
             .filter { $0.count > 1 }
             .map { files -> DuplicateGroup in
                 let sortedFiles = files.sorted {
@@ -343,17 +451,6 @@ actor DuplicateFinder {
                 }
                 return $0.keeper.url.path.localizedStandardCompare($1.keeper.url.path) == .orderedAscending
             }
-        let uniqueSkipped = Dictionary(grouping: skipped, by: \.id)
-            .compactMap { $0.value.first }
-            .sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
-
-        return DuplicateScanResult(
-            folder: folder,
-            groups: groups,
-            skippedFiles: uniqueSkipped,
-            filesInspected: filesInspected,
-            bytesHashed: bytesHashed
-        )
     }
 
     func moveToTrash(group: DuplicateGroup, selectedIDs: Set<URL>) throws -> DuplicateTrashReport {
@@ -449,21 +546,17 @@ actor DuplicateFinder {
     }
 
     private static func hashFile(at url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            try Task.checkCancellation()
-            guard let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty else { break }
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        try DuplicateHasher.digest(of: url).value
     }
 
     private static func identity(at url: URL) -> DuplicateFileIdentity? {
         var information = stat()
         guard lstat(url.path, &information) == 0 else { return nil }
-        return DuplicateFileIdentity(
+        return identity(from: information)
+    }
+
+    private static func identity(from information: stat) -> DuplicateFileIdentity {
+        DuplicateFileIdentity(
             device: UInt64(information.st_dev),
             inode: UInt64(information.st_ino),
             size: Int64(information.st_size),
@@ -471,12 +564,6 @@ actor DuplicateFinder {
             modifiedNanoseconds: Int64(information.st_mtimespec.tv_nsec),
             flags: information.st_flags
         )
-    }
-
-    private static func isRegularFile(at url: URL) -> Bool {
-        var information = stat()
-        guard lstat(url.path, &information) == 0 else { return false }
-        return information.st_mode & S_IFMT == S_IFREG
     }
 
     private static func isDirectory(at url: URL) -> Bool {
@@ -495,14 +582,21 @@ actor DuplicateFinder {
         (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
     }
 
+    private static let cloudKeys: Set<URLResourceKey> = [
+        .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey
+    ]
+
     private static func isCloudPlaceholder(at url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: cloudKeys)
+        return isCloudPlaceholder(url: url, flags: identity(at: url)?.flags, values: values)
+    }
+
+    /// `values` holds `cloudKeys`, or nil when they were not read.
+    private static func isCloudPlaceholder(url: URL, flags: UInt32?, values: URLResourceValues?) -> Bool {
         if url.pathExtension.lowercased() == "icloud" { return true }
-        if let identity = identity(at: url), isDatalessFile(flags: identity.flags) { return true }
-        guard let values = try? url.resourceValues(forKeys: [
-            .isUbiquitousItemKey,
-            .ubiquitousItemDownloadingStatusKey
-        ]) else { return false }
-        guard values.isUbiquitousItem == true else { return false }
+        if let flags, isDatalessFile(flags: flags) { return true }
+        guard let values, values.isUbiquitousItem == true else { return false }
         return values.ubiquitousItemDownloadingStatus != .current
             && values.ubiquitousItemDownloadingStatus != .downloaded
     }
