@@ -107,6 +107,11 @@ struct FileAllocation {
         self = allocation
     }
 
+    init?(path: String) {
+        guard let allocation = path.withCString({ FileAllocation(atPath: $0) }) else { return nil }
+        self = allocation
+    }
+
     private init?(atPath path: UnsafePointer<CChar>) {
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }

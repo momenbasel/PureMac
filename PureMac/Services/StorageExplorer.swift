@@ -97,6 +97,14 @@ actor StorageExplorer {
         .ubiquitousItemDownloadingStatusKey
     ]
 
+    /// Read for folders only. Files that are not downloaded are found by
+    /// the dataless flag and the ".icloud" stub name.
+    private static let folderKeys: Set<URLResourceKey> = [
+        .isPackageKey,
+        .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey
+    ]
+
     func scan(
         at selectedURL: URL,
         progress: ProgressHandler? = nil
@@ -134,7 +142,7 @@ actor StorageExplorer {
         do {
             children = try FileManager.default.contentsOfDirectory(
                 at: rootURL,
-                includingPropertiesForKeys: Array(Self.resourceKeys),
+                includingPropertiesForKeys: nil,
                 options: []
             )
         } catch {
@@ -194,41 +202,47 @@ actor StorageExplorer {
         context: inout ScanContext,
         progress: ProgressHandler?
     ) throws -> StorageEntry? {
-        var stack = [topURL]
+        let topPath = topURL.path
+        var stack = [topPath]
         var entryMeasure = EntryMeasure()
         var topKind: StorageEntry.Kind?
 
-        while let url = stack.popLast() {
+        while let path = stack.popLast() {
             try Task.checkCancellation()
 
-            let values: URLResourceValues
-            do {
-                values = try url.resourceValues(forKeys: Self.resourceKeys)
-            } catch {
+            // One lstat gives the type, size, and the dataless flag. Symbolic
+            // links, sockets, and devices fall through to "skipped" below.
+            guard let metadata = FileAllocation(path: path) else {
                 context.inaccessibleCount += 1
                 entryMeasure.inaccessibleCount += 1
                 continue
             }
-
-            if values.isSymbolicLink == true || Self.isUnavailableCloudItem(values) {
-                context.skippedCount += 1
-                entryMeasure.skippedCount += 1
-                continue
-            }
-
-            guard let metadata = FileAllocation(at: url) else {
-                context.inaccessibleCount += 1
-                entryMeasure.inaccessibleCount += 1
-                continue
-            }
-            if metadata.isDataless {
+            // Online-only items carry the dataless flag on macOS 14 and
+            // later, for iCloud Drive and File Provider apps alike.
+            if metadata.isDataless || (metadata.isRegularFile && Self.isICloudStub(path)) {
                 context.skippedCount += 1
                 entryMeasure.skippedCount += 1
                 continue
             }
 
             if metadata.isDirectory {
-                if url == topURL {
+                // The iCloud keys cost about 45 µs an item, so only folders
+                // read them. Files only have their size on disk read.
+                let values: URLResourceValues
+                do {
+                    values = try URL(fileURLWithPath: path, isDirectory: true)
+                        .resourceValues(forKeys: Self.folderKeys)
+                } catch {
+                    context.inaccessibleCount += 1
+                    entryMeasure.inaccessibleCount += 1
+                    continue
+                }
+                if Self.isUnavailableCloudItem(values) {
+                    context.skippedCount += 1
+                    entryMeasure.skippedCount += 1
+                    continue
+                }
+                if path == topPath {
                     topKind = values.isPackage == true ? .package : .directory
                 }
                 context.allocatedSize += metadata.bytes
@@ -237,18 +251,15 @@ actor StorageExplorer {
                 entryMeasure.directoryCount += 1
 
                 do {
-                    let children = try FileManager.default.contentsOfDirectory(
-                        at: url,
-                        includingPropertiesForKeys: Array(Self.resourceKeys),
-                        options: []
-                    )
-                    stack.append(contentsOf: children)
+                    let names = try FileManager.default.contentsOfDirectory(atPath: path)
+                    let prefix = path.hasSuffix("/") ? path : path + "/"
+                    stack.append(contentsOf: names.map { prefix + $0 })
                 } catch {
                     context.inaccessibleCount += 1
                     entryMeasure.inaccessibleCount += 1
                 }
             } else if metadata.isRegularFile {
-                if url == topURL {
+                if path == topPath {
                     topKind = .file
                 }
                 if let bytes = context.ledger.additionalBytes(for: metadata) {
@@ -270,7 +281,7 @@ actor StorageExplorer {
                 progress?(
                     StorageScanProgress(
                         rootURL: rootURL,
-                        currentURL: url,
+                        currentURL: URL(fileURLWithPath: path),
                         allocatedSize: context.allocatedSize,
                         scannedItemCount: scannedCount,
                         inaccessibleCount: context.inaccessibleCount,
@@ -290,6 +301,16 @@ actor StorageExplorer {
             inaccessibleCount: entryMeasure.inaccessibleCount,
             skippedCount: entryMeasure.skippedCount
         )
+    }
+
+    /// Before macOS 14, iCloud Drive kept online-only files as hidden
+    /// ".Name.icloud" stubs. Only that shape matches, so an ordinary file
+    /// that happens to end in ".icloud" is still measured.
+    private static func isICloudStub(_ path: String) -> Bool {
+        guard path.range(of: ".icloud", options: [.anchored, .backwards, .caseInsensitive]) != nil,
+              let slash = path.lastIndex(of: "/") else { return false }
+        let name = path[path.index(after: slash)...]
+        return name.hasPrefix(".") && name.count > ".icloud".count + 1
     }
 
     private static func isUnavailableCloudItem(_ values: URLResourceValues) -> Bool {

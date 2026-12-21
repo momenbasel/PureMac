@@ -119,6 +119,23 @@ final class StorageExplorerTests: XCTestCase {
         XCTAssertNil(model.progress)
     }
 
+    /// Before macOS 14, iCloud Drive kept online-only files as small hidden
+    /// stubs named ".Name.ext.icloud". They are reported as skipped, the same
+    /// as online-only files marked dataless on newer systems.
+    func testOlderICloudPlaceholderStubsAreSkippedAndNotCounted() async throws {
+        let folder = temporaryRoot.appendingPathComponent("Docs", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(repeating: 0x50, count: 4_096).write(to: folder.appendingPathComponent(".Report.pdf.icloud"))
+        try Data(repeating: 0x51, count: 4_096).write(to: folder.appendingPathComponent("Kept.txt"))
+        try Data(repeating: 0x52, count: 4_096).write(to: folder.appendingPathComponent("notes.icloud"))
+
+        let result = try await StorageExplorer().scan(at: folder)
+
+        XCTAssertEqual(result.entries.map(\.name).sorted(), ["Kept.txt", "notes.icloud"])
+        XCTAssertEqual(result.fileCount, 2)
+        XCTAssertEqual(result.skippedCount, 1)
+    }
+
     func testScanSortsImmediateEntriesAndAggregatesDescendants() async throws {
         let nested = temporaryRoot.appendingPathComponent("Nested", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
