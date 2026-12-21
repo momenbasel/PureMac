@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Darwin
 import XCTest
@@ -84,6 +85,56 @@ final class DuplicateFinderTests: XCTestCase {
         XCTAssertEqual(Set(result.groups[0].files.map(\.url.lastPathComponent)), ["A.txt", "B.txt"])
         XCTAssertEqual(result.groups[0].reclaimableSize, 12)
         XCTAssertEqual(result.filesInspected, 3)
+    }
+
+    func testLargeFilesThatShareTheirFirstBytesAreComparedInFull() async throws {
+        let folder = try makeTemporaryFolder()
+        let block = Data((0..<(300 << 10)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        var differentEnding = block
+        differentEnding[differentEnding.count - 1] ^= 0xFF
+        try block.write(to: folder.appendingPathComponent("A.bin"))
+        try block.write(to: folder.appendingPathComponent("B.bin"))
+        try differentEnding.write(to: folder.appendingPathComponent("C.bin"))
+        try write("tiny twin", to: folder.appendingPathComponent("D.txt"))
+        try write("tiny twin", to: folder.appendingPathComponent("E.txt"))
+        let exactBlock = block.prefix(DuplicateHasher.prefixLength)
+        try exactBlock.write(to: folder.appendingPathComponent("F.bin"))
+        try exactBlock.write(to: folder.appendingPathComponent("G.bin"))
+
+        let result = try await DuplicateFinder().scan(folder: folder)
+
+        XCTAssertEqual(result.groups.count, 3)
+        let exact = try XCTUnwrap(result.groups.first { $0.fileSize == Int64(DuplicateHasher.prefixLength) })
+        XCTAssertEqual(exact.digest, Self.sha256(Data(exactBlock)))
+        let prefix = Int64(DuplicateHasher.prefixLength)
+        // A, B and C share their first block, so all three are read in full.
+        XCTAssertEqual(result.bytesHashed, 3 * Int64(block.count) + 18 + 2 * prefix,
+                       "each file's bytes are counted once")
+        let large = try XCTUnwrap(result.groups.first { $0.fileSize == Int64(block.count) })
+        XCTAssertEqual(Set(large.files.map(\.url.lastPathComponent)), ["A.bin", "B.bin"])
+        XCTAssertEqual(large.digest, Self.sha256(block), "the group digest must cover the whole file")
+        let small = try XCTUnwrap(result.groups.first { $0.fileSize == 9 })
+        XCTAssertEqual(small.digest, Self.sha256(Data("tiny twin".utf8)))
+    }
+
+    func testScanReportsProgressAFewTimesASecondNotPerFile() async throws {
+        let folder = try makeTemporaryFolder()
+        for index in 0..<1_500 {
+            try write(String(format: "unique payload %06d", index), to: folder.appendingPathComponent("f\(index).txt"))
+        }
+        let updates = ProgressRecorder()
+        let start = CFAbsoluteTimeGetCurrent()
+
+        let result = try await DuplicateFinder().scan(folder: folder) { updates.append($0) }
+
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertEqual(result.filesInspected, 1_500)
+        XCTAssertLessThanOrEqual(updates.count, Int(elapsed * 10) + 6,
+                                 "\(updates.count) progress updates in \(elapsed) s")
+        let last = try XCTUnwrap(updates.last)
+        XCTAssertEqual(last.phase, .hashing)
+        XCTAssertEqual(last.filesHashed, last.filesToHash, "the last update shows the work as finished")
+        XCTAssertEqual(last.filesToHash, 1_500)
     }
 
     func testScanDoesNotCountHardLinksAsRecoverableCopies() async throws {
@@ -275,6 +326,22 @@ final class DuplicateFinderTests: XCTestCase {
 
     private func write(_ string: String, to url: URL) throws {
         try XCTUnwrap(string.data(using: .utf8)).write(to: url, options: .atomic)
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [DuplicateScanProgress] = []
+
+    var count: Int { lock.withLock { storage.count } }
+    var last: DuplicateScanProgress? { lock.withLock { storage.last } }
+
+    func append(_ update: DuplicateScanProgress) {
+        lock.withLock { storage.append(update) }
     }
 }
 
