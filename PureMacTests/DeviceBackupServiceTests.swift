@@ -212,7 +212,7 @@ final class DeviceBackupServiceTests: XCTestCase {
 
         XCTAssertEqual(result.removedPaths.count, 1)
         XCTAssertEqual(result.errors.count, 1)
-        XCTAssertTrue(result.errors[0].contains("cancelled"))
+        XCTAssertEqual(result.errors, [String(localized: "Backup removal was cancelled. Remaining backups were left in place.")])
     }
 
     private func service(trashHandler: ((URL) throws -> Void)? = nil) -> DeviceBackupService {
