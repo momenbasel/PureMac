@@ -48,6 +48,90 @@ final class DuplicateFinderTests: XCTestCase {
     }
 
     @MainActor
+    func testSelectionTotalsStayCorrectThroughEveryKindOfChange() async throws {
+        let folder = try makeTemporaryFolder()
+        for (name, payload, copies) in [("a", "aaaa", 3), ("b", "bbbbbbbb", 2), ("c", "cc", 4)] {
+            for copy in 0..<copies {
+                try write(payload, to: folder.appendingPathComponent("\(name)\(copy)"))
+            }
+        }
+        let recorder = URLRecorder()
+        let model = DuplicateFinderViewModel(finder: DuplicateFinder(trashHandler: { recorder.append($0) }))
+        model.startScan(folder)
+        await model.scanTask?.value
+        let groups = try XCTUnwrap(model.result?.groups)
+        XCTAssertEqual(groups.count, 3)
+
+        func assertConsistent(_ step: String, line: UInt = #line) {
+            let current = model.result?.groups ?? []
+            let files = current.flatMap(\.files)
+            let expectedSize = files.filter { model.selectedIDs.contains($0.url) }.reduce(0) { $0 + $1.size }
+            XCTAssertEqual(model.selectedSize, expectedSize, step, line: line)
+            for group in current {
+                let expected = group.files.dropFirst().allSatisfy { model.selectedIDs.contains($0.url) }
+                XCTAssertEqual(model.groupCandidatesSelected(group), expected, "\(step) \(group.keeper.url.lastPathComponent)", line: line)
+                XCTAssertFalse(model.selectedIDs.contains(group.keeper.url), step, line: line)
+            }
+        }
+
+        assertConsistent("start")
+        model.toggleGroupSelection(groups[0]); assertConsistent("select group")
+        model.toggleGroupSelection(groups[0]); assertConsistent("clear group")
+        let single = groups[2].files[1]
+        model.setSelected(single.url, in: groups[2], true); assertConsistent("select one file")
+        model.setSelected(single.url, in: groups[2], true); assertConsistent("select same file again")
+        model.toggleGroupSelection(groups[2]); assertConsistent("select rest of group")
+        model.setSelected(single.url, in: groups[2], false); assertConsistent("unselect one file")
+        model.selectAllCopies(); assertConsistent("select all")
+        let promoted = groups[1].files[1]
+        model.keep(promoted.url, in: groups[1].id); assertConsistent("keep a selected copy")
+        model.clearSelection(); assertConsistent("clear selection")
+        XCTAssertTrue(model.selectedIDs.isEmpty)
+        model.toggleGroupSelection(groups[0])
+        model.setSelected(groups[2].files[3].url, in: groups[2], true)
+        model.moveSelectedToTrash()
+        await model.trashTask?.value
+        XCTAssertEqual(recorder.urls.count, groups[0].files.count)
+        assertConsistent("after trash")
+        model.leaveReview(); assertConsistent("leave review")
+        XCTAssertTrue(model.selectedIDs.isEmpty)
+    }
+
+    @MainActor
+    func testSelectionTotalsStayCorrectWhenSomeCopiesFailToMove() async throws {
+        let folder = try makeTemporaryFolder()
+        for copy in 0..<4 {
+            try write("same bytes", to: folder.appendingPathComponent("a\(copy)"))
+        }
+        try write("other", to: folder.appendingPathComponent("b0"))
+        try write("other", to: folder.appendingPathComponent("b1"))
+        let refused = folder.appendingPathComponent("a2").standardizedFileURL.resolvingSymlinksInPath()
+        let recorder = URLRecorder()
+        let model = DuplicateFinderViewModel(finder: DuplicateFinder(trashHandler: { url in
+            if url.standardizedFileURL.resolvingSymlinksInPath() == refused {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            recorder.append(url)
+        }))
+        model.startScan(folder)
+        await model.scanTask?.value
+
+        model.selectAllCopies()
+        model.moveSelectedToTrash()
+        await model.trashTask?.value
+
+        XCTAssertEqual(recorder.urls.count, 3, "two copies of a, one copy of b")
+        let remaining = try XCTUnwrap(model.result?.groups)
+        XCTAssertEqual(remaining.count, 1, "only the group with the refused copy is left")
+        let group = try XCTUnwrap(remaining.first)
+        let failed = try XCTUnwrap(group.files.dropFirst().first)
+        XCTAssertEqual(failed.url.resolvingSymlinksInPath(), refused)
+        XCTAssertTrue(model.isSelected(failed.url), "a copy that failed to move stays selected")
+        XCTAssertEqual(model.selectedSize, failed.size)
+        XCTAssertTrue(model.groupCandidatesSelected(group))
+    }
+
+    @MainActor
     func testChangingFoldersClearsOldSelectionAndKeeper() async throws {
         let first = try makeTemporaryFolder()
         let second = try makeTemporaryFolder()
