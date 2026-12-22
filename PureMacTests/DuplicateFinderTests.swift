@@ -86,6 +86,23 @@ final class DuplicateFinderTests: XCTestCase {
         XCTAssertEqual(result.filesInspected, 3)
     }
 
+    /// Empty files free no space. Some cloud apps also use them as stand-ins
+    /// for online-only files, where trashing one deletes the real file.
+    func testEmptyFilesAreNeverOfferedAsDuplicates() async throws {
+        let folder = try makeTemporaryFolder()
+        for name in ["online-only-1.pdf", "online-only-2.pdf", "online-only-3.pdf"] {
+            XCTAssertTrue(FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data()))
+        }
+        try write("real copy", to: folder.appendingPathComponent("A.txt"))
+        try write("real copy", to: folder.appendingPathComponent("B.txt"))
+
+        let result = try await DuplicateFinder().scan(folder: folder)
+
+        XCTAssertEqual(result.groups.count, 1)
+        XCTAssertEqual(Set(result.groups[0].files.map(\.url.lastPathComponent)), ["A.txt", "B.txt"])
+        XCTAssertEqual(result.filesInspected, 5)
+    }
+
     func testScanDoesNotCountHardLinksAsRecoverableCopies() async throws {
         let folder = try makeTemporaryFolder()
         let original = folder.appendingPathComponent("original.bin")

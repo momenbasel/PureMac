@@ -248,7 +248,10 @@ actor DuplicateFinder {
                     reason: .hardLink,
                     detail: String(localized: "Shares storage with \(firstURL.lastPathComponent)")
                 ))
-            } else {
+            } else if identity.size > 0 {
+                // Empty files free no space. Some cloud apps use them as
+                // stand-ins for online-only files, where trashing one
+                // deletes the real file, so they are never offered.
                 seenPhysicalFiles[identity.physicalID] = normalizedURL
                 let modifiedAt = try? normalizedURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 candidatesBySize[identity.size, default: []].append(Candidate(
