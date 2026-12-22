@@ -4,6 +4,7 @@ final class LocalizationFilesTests: XCTestCase {
     func testAddedLocalizationsExist() throws {
         let localizationFiles = try localizableStringsFiles()
 
+        XCTAssertNotNil(localizationFiles["ko"])
         XCTAssertNotNil(localizationFiles["de"], "Expected de.lproj/Localizable.strings to exist")
         XCTAssertNotNil(localizationFiles["el"], "Expected el.lproj/Localizable.strings to exist")
         XCTAssertNotNil(localizationFiles["fa"], "Expected fa.lproj/Localizable.strings to exist")
@@ -13,7 +14,7 @@ final class LocalizationFilesTests: XCTestCase {
     }
 
     func testBuiltAppBundleContainsAddedLocalizations() throws {
-        for language in ["de", "el", "fa", "it", "ja", "ru", "uk", "zh-Hans", "zh-Hant"] {
+        for language in ["de", "el", "fa", "it", "ja", "ko", "ru", "uk", "zh-Hans", "zh-Hant"] {
             XCTAssertTrue(
                 Bundle.main.localizations.contains(language),
                 "Expected the built app bundle to register the \(language) localization"
@@ -48,6 +49,67 @@ final class LocalizationFilesTests: XCTestCase {
                 "Expected the \(language) localization bundle to resolve a translated sentinel value"
             )
         }
+    }
+
+    func testKoreanResourcesAndRemovalActionsResolveWithoutFallback() throws {
+        let resources = try XCTUnwrap(Bundle.main.resourceURL)
+        let english = resources.appendingPathComponent("en.lproj")
+        let directory = resources.appendingPathComponent("ko.lproj")
+        for table in ["InfoPlist.strings", "ServicesMenu.strings"] {
+            let reference = try localizedStrings(in: english.appendingPathComponent(table))
+            let translations = try localizedStrings(in: directory.appendingPathComponent(table))
+            XCTAssertEqual(Set(translations.keys), Set(reference.keys), "ko: \(table)")
+            for (key, value) in translations where key != "NSHumanReadableCopyright" {
+                XCTAssertFalse(value.isEmpty, "ko: \(key)")
+                XCTAssertNotEqual(value, reference[key], "ko: \(key)")
+            }
+        }
+
+        let bundle = try XCTUnwrap(Bundle(url: directory))
+        let actions = ["Move to Trash", "Delete Permanently", "Put Back"]
+        let labels = actions.map { bundle.localizedString(forKey: $0, value: nil, table: nil) }
+        XCTAssertEqual(Set(labels).count, actions.count, "ko: ambiguous removal or restore labels")
+        for (key, label) in zip(actions, labels) {
+            XCTAssertFalse(label.isEmpty)
+            XCTAssertNotEqual(label, key, "ko: \(key)")
+        }
+    }
+
+    func testKoreanStatusAndInterpolatedValues() throws {
+        let files = try localizableStringsFiles()
+        let url = try XCTUnwrap(files["ko"])
+        let bundle = try XCTUnwrap(Bundle(url: url.deletingLastPathComponent()))
+        XCTAssertEqual(String(localized: "On", bundle: bundle), "켬")
+        XCTAssertEqual(String(localized: "Off", bundle: bundle), "끔")
+        XCTAssertEqual(String(localized: "Clear", bundle: bundle), "선택 해제")
+        XCTAssertNotEqual(String(localized: "Put Back", bundle: bundle), String(localized: "Put back", bundle: bundle))
+        let available = "20 GB"
+        let capacity = "100 GB"
+        XCTAssertEqual(
+            String(localized: "\(available) available of \(capacity)", bundle: bundle),
+            "전체 100 GB 중 20 GB 사용 가능"
+        )
+    }
+
+    func testKoreanAppleFeaturesAndBackupMessages() throws {
+        let directory = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("ko.lproj")
+        let table = try localizedStrings(in: directory.appendingPathComponent("AppleFeatures.strings"))
+        XCTAssertFalse(table.isEmpty)
+        for (key, value) in table {
+            XCTAssertFalse(value.isEmpty, key)
+            XCTAssertNotEqual(value, key)
+            XCTAssertEqual(formatSignature(in: value), formatSignature(in: key), key)
+            XCTAssertEqual(value.hasPrefix(" "), key.hasPrefix(" "), key)
+        }
+        let bundle = try XCTUnwrap(Bundle(url: directory))
+        XCTAssertEqual(String(localized: "Features", table: "AppleFeatures", bundle: bundle), "기능")
+        let path = "file:///example"
+        let key = "Could not open %@. Open the app or guide manually."
+        let expected = try XCTUnwrap(table[key])
+        XCTAssertEqual(
+            String(localized: "Could not open \(path). Open the app or guide manually.", table: "AppleFeatures", bundle: bundle),
+            String(format: expected, path)
+        )
     }
 
     func testAllLocalizableStringsFilesHaveEnglishKeyParity() throws {

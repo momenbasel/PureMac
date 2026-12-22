@@ -3,6 +3,9 @@ import XCTest
 
 final class AppLanguagePreferencesTests: XCTestCase {
     func testAddedLanguagesUseExpectedIdentifiers() {
+        XCTAssertEqual(AppLanguage.korean.rawValue, "ko")
+        XCTAssertEqual(AppLanguage.korean.displayName, "한국어")
+        XCTAssertTrue(AppLanguage.allCases.contains(.korean))
         XCTAssertEqual(AppLanguage.german.rawValue, "de")
         XCTAssertEqual(AppLanguage.greek.rawValue, "el")
         XCTAssertEqual(AppLanguage.greek.displayName, "Greek")
@@ -27,31 +30,21 @@ final class AppLanguagePreferencesTests: XCTestCase {
 
         AppLanguagePreferences.apply(.english, defaults: defaults)
 
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["en"])
-        XCTAssertEqual(defaults.string(forKey: "AppleLocale"), "pt_BR")
+        XCTAssertEqual(defaults.persistentDomain(forName: context.suiteName)?["AppleLanguages"] as? [String], ["en"])
+        XCTAssertEqual(defaults.persistentDomain(forName: context.suiteName)?["AppleLocale"] as? String, "pt_BR")
     }
 
     func testApplyAddedLanguagesSetsAppleLanguages() {
         let context = makeDefaults()
         let defaults = context.defaults
 
-        AppLanguagePreferences.apply(.german, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["de"])
-
-        AppLanguagePreferences.apply(.greek, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["el"])
-
-        AppLanguagePreferences.apply(.italian, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["it"])
-
-        AppLanguagePreferences.apply(.persian, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["fa"])
-
-        AppLanguagePreferences.apply(.russian, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["ru"])
-
-        AppLanguagePreferences.apply(.ukrainian, defaults: defaults)
-        XCTAssertEqual(defaults.array(forKey: "AppleLanguages") as? [String], ["uk"])
+        // A test language passed at launch overrides ordinary UserDefaults reads.
+        // Check the value saved for the next launch in the isolated suite.
+        for language in AppLanguage.allCases where language != .system {
+            AppLanguagePreferences.apply(language, defaults: defaults)
+            let saved = defaults.persistentDomain(forName: context.suiteName)
+            XCTAssertEqual(saved?["AppleLanguages"] as? [String], [language.rawValue])
+        }
     }
 
     func testApplySystemLanguageRemovesAppleLanguagesAndPreservesLocale() {
@@ -63,7 +56,7 @@ final class AppLanguagePreferencesTests: XCTestCase {
         AppLanguagePreferences.apply(.system, defaults: defaults)
 
         XCTAssertNil(defaults.persistentDomain(forName: context.suiteName)?["AppleLanguages"])
-        XCTAssertEqual(defaults.string(forKey: "AppleLocale"), "pt_BR")
+        XCTAssertEqual(defaults.persistentDomain(forName: context.suiteName)?["AppleLocale"] as? String, "pt_BR")
     }
 
     private func makeDefaults() -> (defaults: UserDefaults, suiteName: String) {
