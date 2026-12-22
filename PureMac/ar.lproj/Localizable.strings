@@ -602,7 +602,7 @@
 "Find copies that are exactly the same" = "Find copies that are exactly the same";
 "Find space to reclaim." = "Find space to reclaim.";
 "Find visually related shots in a folder and review them side by side." = "Find visually related shots in a folder and review them side by side.";
-"Find what uses the most disk space" = "Find what uses the most disk space";
+"Find what uses the most disk space" = "اعرف ما يستهلك أكبر مساحة على القرص";
 "Finding local photos" = "Finding local photos";
 "Firewall Settings" = "Firewall Settings";
 "Focused utilities for storage, apps, and system maintenance" = "Focused utilities for storage, apps, and system maintenance";
@@ -630,7 +630,7 @@
 "Incoming network connections are filtered." = "Incoming network connections are filtered.";
 "Inspect" = "Inspect";
 "Inspect a folder by allocated disk space. Your files are never changed." = "Inspect a folder by allocated disk space. Your files are never changed.";
-"Inspect memory and background activity" = "Inspect memory and background activity";
+"Inspect memory and background activity" = "راجع استخدام الذاكرة ونشاط الخلفية";
 "Inspect startup items and local snapshots again" = "Inspect startup items and local snapshots again";
 "Inspected %@ files in %@. %@" = "Inspected %@ files in %@. %@";
 "Inspecting startup items and local snapshots…" = "Inspecting startup items and local snapshots…";
@@ -1002,7 +1002,7 @@
 "Review Siri, image creation, and extras" = "Review Siri, image creation, and extras";
 "Review cleanup" = "مراجعة التنظيف";
 "Review complete local backups individually. Selected backups move to the Trash after confirmation." = "Review complete local backups individually. Selected backups move to the Trash after confirmation.";
-"Review files with identical contents" = "Review files with identical contents";
+"Review files with identical contents" = "راجع الملفات المتطابقة في المحتوى";
 "Review optional features and the storage used by Apple downloads." = "Review optional features and the storage used by Apple downloads.";
 "Review selected backups" = "Review selected backups";
 "Select backup %@" = "Select backup %@";

@@ -141,7 +141,6 @@ create-dmg \
   --window-size 540 360 \
   --icon-size 100 \
   --icon "PureMac.app" 140 180 \
-  --hide-extension "PureMac.app" \
   --app-drop-link 400 180 \
   --no-internet-enable \
   "${DMG}" \

@@ -48,26 +48,21 @@ struct AppUpdatesView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                sourceCard
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    sourceCard
-
-                    if let status = updater.statusMessage {
-                        statusCard(status)
-                    }
-
-                    content
-                    unmanagedAppsCard
+                if let status = updater.statusMessage {
+                    statusCard(status)
                 }
-                .padding(24)
-                .frame(maxWidth: 920, alignment: .leading)
-                .frame(maxWidth: .infinity)
+
+                content
+                unmanagedAppsCard
             }
+            .padding(24)
+            .frame(maxWidth: 920, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle("App Updates")
         .toolbar {

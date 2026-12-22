@@ -339,7 +339,6 @@ struct DuplicateFinderView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle("Duplicate Finder")
         .confirmationDialog(
             "Move selected duplicates to Trash?",

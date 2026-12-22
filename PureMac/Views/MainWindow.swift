@@ -38,6 +38,8 @@ struct MainWindow: View {
     @State private var toolsExpanded = true
     @FocusState private var focusedSection: AppSection?
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
+    @Environment(\.colorScheme) private var scheme
+    private var palette: WorkspacePalette { WorkspacePalette(scheme) }
 
     private var selectedSection: AppSection? { navigation.current }
 
@@ -143,6 +145,15 @@ struct MainWindow: View {
     }
 
     private var sidebar: some View {
+        VStack(spacing: 0) {
+            sidebarList
+            sidebarFooter
+        }
+        .background(palette.sidebar.ignoresSafeArea())
+        .onMoveCommand(perform: moveSelection)
+    }
+
+    private var sidebarList: some View {
         ScrollViewReader { proxy in
             // A native sidebar List, not a ScrollView: when the app is built against an
             // older SDK, macOS runs it in compatibility mode and draws a ScrollView sidebar
@@ -175,7 +186,9 @@ struct MainWindow: View {
                     }
                 }
             }
-            .listStyle(.sidebar)
+            .listStyle(.inset)
+            .environment(\.defaultMinListRowHeight, 36)
+            .scrollContentBackground(.hidden)
             .onChange(of: navigation.current) { section in
                 guard section != .settings else { return }
                 DispatchQueue.main.async { proxy.scrollTo(section) }
@@ -205,10 +218,6 @@ struct MainWindow: View {
                 }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            sidebarFooter
-        }
-        .onMoveCommand(perform: moveSelection)
     }
 
     @ViewBuilder
@@ -216,9 +225,10 @@ struct MainWindow: View {
         _ title: LocalizedStringKey, symbol: String, categories: [CleaningCategory], expanded: Binding<Bool>
     ) -> some View {
         InlineDisclosure(isExpanded: expanded, spacing: 7, headerPadding: EdgeInsets(top: 7, leading: 6, bottom: 7, trailing: 8)) {
-            Image(systemName: symbol).frame(width: 19).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(title).lineLimit(2)
+            Image(systemName: symbol).frame(width: 19).foregroundStyle(palette.secondary).accessibilityHidden(true)
+            Text(title).foregroundStyle(palette.ink).lineLimit(2)
         }
+        .font(.system(size: 13))
         .sidebarRow()
         if expanded.wrappedValue {
             ForEach(categories) { category in
@@ -244,17 +254,28 @@ struct MainWindow: View {
                     .accessibilityHidden(true)
             }
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(palette.secondary)
             .padding(.horizontal, 9)
             .frame(minHeight: 25)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.top, 8)
+        .padding(.top, 5)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(LocalizedStringKey(isExpanded.wrappedValue ? "Expanded" : "Collapsed")))
         .accessibilityAddTraits(.isHeader)
         .sidebarRow()
+    }
+
+    private func sidebarTint(_ section: AppSection) -> Color {
+        switch section {
+        case .protection, .performance: return Color(rgb: palette.dark ? 0x54DEC3 : 0x007D78)
+        case .apps, .orphans: return Color(rgb: palette.dark ? 0xFFAD75 : 0xBA522B)
+        case .duplicates, .appleFeatures: return Color(rgb: palette.dark ? 0xBFAAFA : 0x7750C4)
+        case .similarPhotos: return Color(rgb: palette.dark ? 0xFF91B7 : 0xBE3670)
+        case .settings: return palette.secondary
+        default: return palette.blue
+        }
     }
 
     private func navRow(_ section: AppSection, badge: String? = nil) -> some View {
@@ -269,26 +290,26 @@ struct MainWindow: View {
                         .accessibilityHidden(true)
                 } else {
                     ToolArtwork(section: section, size: 25)
-                        .foregroundStyle(section == selectedSection ? Color.indigo : Color.secondary)
+                        .foregroundStyle(section == selectedSection ? palette.blue : sidebarTint(section))
                 }
                 Text(LocalizedStringKey(section.tool.name))
                     .font(.system(size: 13, weight: section == selectedSection ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(section == selectedSection ? palette.blue : palette.ink)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 2)
                 if let badge {
                     Text(verbatim: badge)
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.secondary)
                 }
             }
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
             .background {
                 if section == selectedSection {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(palette.selection)
                 }
             }
             .contentShape(Rectangle())
@@ -420,7 +441,7 @@ struct MainWindow: View {
         .animation(motionEnabled ? MotionTokens.gentle : nil, value: appState.fdaBannerDismissed)
         .animation(motionEnabled ? MotionTokens.gentle : nil, value: appState.hasFullDiskAccess)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background { AmbientBackdrop() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button(action: showToolSwitcher) {
@@ -542,7 +563,7 @@ private struct ToolReturnFocus {
 private extension View {
     /// Keeps the hand-drawn sidebar rows looking as they did in the ScrollView layout.
     func sidebarRow() -> some View {
-        listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+        listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }

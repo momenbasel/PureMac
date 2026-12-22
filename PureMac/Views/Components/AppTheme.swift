@@ -56,6 +56,7 @@ final class ThemeManager: ObservableObject {
 }
 
 enum Tint {
+    static let iris = Color(red: 0.12, green: 0.33, blue: 0.77)
     static let accent = Color(nsColor: .controlAccentColor)
     static let teal = Color(nsColor: .systemTeal)
     static let blue = Color(nsColor: .systemBlue)
@@ -121,10 +122,73 @@ struct ToolSymbol: View {
     }
 }
 
+struct WorkspacePalette {
+    let dark: Bool
+
+    init(_ scheme: ColorScheme) {
+        dark = scheme == .dark
+    }
+
+    var canvas: Color { dark ? Color(rgb: 0x11151D) : Color(rgb: 0xF2F5FA) }
+    var sidebar: Color { dark ? Color(rgb: 0x191E27) : Color(rgb: 0xF9FAFC) }
+    var surface: Color { dark ? Color(rgb: 0x1D232E) : .white }
+    var ink: Color { dark ? Color(rgb: 0xEDF2FC) : Color(rgb: 0x162338) }
+    var secondary: Color { dark ? Color(rgb: 0xAFBDD2) : Color(rgb: 0x536279) }
+    var blue: Color { dark ? Color(rgb: 0x8AB9FF) : Tint.iris }
+    var selection: Color { dark ? Color(rgb: 0x263D5F) : Color(rgb: 0xE0EBFF) }
+}
+
+extension Color {
+    init(rgb: UInt32) {
+        self.init(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+                  blue: Double(rgb & 255) / 255)
+    }
+}
+
 struct AmbientBackdrop: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
-        Color(nsColor: .windowBackgroundColor)
+        let palette = WorkspacePalette(scheme)
+        let sky = palette.dark ? Color(rgb: 0x102F44) : Color(rgb: 0xD5F2FF)
+        let iris = palette.dark ? Color(rgb: 0x252447) : Color(rgb: 0xE6E4FF)
+        palette.canvas
+            .overlay {
+                if contrast != .increased {
+                    RadialGradient(colors: [sky, .clear], center: .topTrailing, startRadius: 0, endRadius: 600)
+                    RadialGradient(colors: [iris, .clear], center: .topLeading, startRadius: 0, endRadius: 550)
+                }
+            }
             .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct WorkspacePanel: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let palette = WorkspacePalette(scheme)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                shape.fill(palette.surface)
+                    .shadow(color: palette.dark ? .clear : Color(rgb: 0x182A49).opacity(0.055), radius: 5, y: 2)
+            }
+            .overlay {
+                shape.strokeBorder(palette.ink.opacity(contrast == .increased ? 0.48 : 0.085))
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func workspacePanel(radius: CGFloat = 15) -> some View {
+        modifier(WorkspacePanel(radius: radius))
     }
 }
 
@@ -136,7 +200,7 @@ struct ToolSection<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { Divider() }
+            .workspacePanel()
     }
 }
 
@@ -148,6 +212,7 @@ struct InlineDisclosure<Label: View>: View {
     @ViewBuilder var label: () -> Label
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button {
@@ -158,7 +223,7 @@ struct InlineDisclosure<Label: View>: View {
             HStack(alignment: alignment, spacing: spacing) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WorkspacePalette(scheme).secondary)
                     .rotationEffect(.degrees(isExpanded ? 0 : (direction == .leftToRight ? -90 : 90)))
                     .frame(width: 12, height: 12)
                     .accessibilityHidden(true)

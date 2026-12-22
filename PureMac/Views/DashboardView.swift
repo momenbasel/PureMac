@@ -13,6 +13,8 @@ struct DashboardView: View {
     @State private var visibleItemCount = 20
     @State private var searchResult: DashboardSearchResult?
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
+    @Environment(\.colorScheme) private var scheme
+    private var palette: WorkspacePalette { WorkspacePalette(scheme) }
     @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
@@ -25,10 +27,8 @@ struct DashboardView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: reviewing ? 17 : 16) {
-                    if appState.scanState == .idle || isScanning {
-                        Color.clear.frame(height: 0).id("overview-top")
-                    } else {
-                        header.id("overview-top")
+                    if appState.scanState != .idle && !isScanning {
+                        header
                     }
                     Group {
                         if reviewing {
@@ -40,10 +40,11 @@ struct DashboardView: View {
                         .id(titleKey)
                         .transition(motionEnabled ? .opacity : .identity)
                 }
-                .padding(.horizontal, reviewing ? 26 : 38)
-                .padding(.vertical, appState.scanState == .idle ? 14 : 22)
+                .padding(.horizontal, 26)
+                .padding(.vertical, 19)
                 .frame(maxWidth: 1000, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .id("overview-top")
                 .animation(motionEnabled ? .easeOut(duration: 0.2) : nil, value: titleKey)
             }
             .onChange(of: title) { _ in
@@ -123,83 +124,98 @@ struct DashboardView: View {
         let disk = appState.diskInfo
         let volume = StartupVolumeInfo.current
         let used = max(0, disk.usedSpace - disk.purgeableSpace)
-        return HStack(alignment: .center, spacing: 15) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "internaldrive")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(verbatim: volume.name)
-                        .font(.title2.weight(.semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Button {
-                        refreshing = true
-                        Task {
-                            await appState.refreshDiskInfo()
-                            refreshed = appState.diskInfo.totalSpace > 0
-                            refreshing = false
-                        }
-                    } label: {
-                        Image(systemName: refreshed ? "checkmark" : "arrow.clockwise")
-                            .rotationEffect(.degrees(refreshing && motionEnabled ? 180 : 0))
-                            .animation(motionEnabled ? .easeOut(duration: 0.25) : nil, value: refreshing)
-                            .frame(width: 23, height: 23)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(refreshing || refreshed)
-                    .task(id: refreshed) {
-                        guard refreshed else { return }
-                        do { try await Task.sleep(nanoseconds: 1_300_000_000) }
-                        catch { return }
-                        refreshed = false
-                    }
-                    .accessibilityLabel("Refresh disk information")
-                    .accessibilityValue(refreshed ? Text("Done") : Text(""))
-                    .help("Refresh disk information")
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Startup disk")
-                    Spacer(minLength: 0)
-                    if disk.totalSpace > 0 {
-                        Text("\(disk.formattedFree) available of \(disk.formattedTotal)")
-                            .monospacedDigit()
-                    }
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                if disk.totalSpace > 0 {
-                    GeometryReader { geometry in
-                        let total = CGFloat(disk.totalSpace)
-                        HStack(spacing: 0) {
-                            Rectangle().fill(Color.indigo)
-                                .frame(width: geometry.size.width * min(1, CGFloat(used) / total))
-                            Rectangle().fill(Color.orange)
-                                .frame(width: geometry.size.width * min(1, CGFloat(min(disk.usedSpace, disk.purgeableSpace)) / total))
-                            Color(nsColor: .quaternaryLabelColor)
-                        }
-                    }
-                    .frame(height: 9)
-                    .clipShape(Capsule())
-                    .animation(motionEnabled ? .easeOut(duration: 0.35) : nil, value: disk.freeSpace)
+        let meter = Color(rgb: palette.dark ? 0x71B3FF : 0x3272DA)
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 10) {
+                Image(nsImage: volume.icon)
+                    .resizable()
+                    .frame(width: 38, height: 38)
                     .accessibilityHidden(true)
-                    HStack(spacing: 16) {
-                        storageLegend("Used", bytes: used, color: Color.indigo)
-                        if disk.purgeableSpace > 0 {
-                            storageLegend("Purgeable", bytes: disk.purgeableSpace, color: Color.orange)
-                                .help("Purgeable space is managed by macOS and is not included in cleanup.")
-                                .accessibilityHint("Purgeable space is managed by macOS and is not included in cleanup.")
-                        }
-                    }
-                } else {
-                    Text("Storage details unavailable").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: volume.name)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                    Text("Startup disk")
+                        .font(.caption)
+                        .foregroundStyle(palette.secondary)
                 }
+                Spacer(minLength: 4)
+                if disk.totalSpace > 0 {
+                    Text("\(disk.formattedFree) available of \(disk.formattedTotal)")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(palette.ink)
+                }
+                Button {
+                    refreshing = true
+                    Task {
+                        await appState.refreshDiskInfo()
+                        refreshed = appState.diskInfo.totalSpace > 0
+                        refreshing = false
+                    }
+                } label: {
+                    Image(systemName: refreshed ? "checkmark" : "arrow.clockwise")
+                        .rotationEffect(.degrees(refreshing && motionEnabled ? 180 : 0))
+                        .animation(motionEnabled ? .easeOut(duration: 0.25) : nil, value: refreshing)
+                        .frame(width: 23, height: 23)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(refreshing || refreshed)
+                .task(id: refreshed) {
+                    guard refreshed else { return }
+                    do { try await Task.sleep(nanoseconds: 1_300_000_000) }
+                    catch { return }
+                    refreshed = false
+                }
+                .accessibilityLabel("Refresh disk information")
+                .accessibilityValue(refreshed ? Text("Done") : Text(""))
+                .help("Refresh disk information")
+            }
+            if disk.totalSpace > 0 {
+                GeometryReader { geometry in
+                    let total = CGFloat(disk.totalSpace)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(LinearGradient(colors: [meter, Color(rgb: palette.dark ? 0x6EDEEE : 0x00A9D7)],
+                                                        startPoint: .leading, endPoint: .trailing))
+                            .frame(width: geometry.size.width * min(1, CGFloat(used) / total))
+                        Rectangle().fill(Color.orange)
+                            .frame(width: geometry.size.width * min(1, CGFloat(min(disk.usedSpace, disk.purgeableSpace)) / total))
+                        palette.ink.opacity(0.10)
+                    }
+                }
+                .frame(height: 12)
+                .mask {
+                    Canvas { context, size in
+                        let count = max(1, Int(size.width / 7))
+                        let step = size.width / CGFloat(count)
+                        var ticks = Path()
+                        for index in 0..<count {
+                            let rect = CGRect(x: CGFloat(index) * step, y: 0, width: step - 1.2, height: size.height)
+                            ticks.addRoundedRect(in: rect, cornerSize: CGSize(width: 1.5, height: 1.5))
+                        }
+                        context.fill(ticks, with: .color(.white))
+                    }
+                }
+                .animation(motionEnabled ? .easeOut(duration: 0.35) : nil, value: disk.freeSpace)
+                .accessibilityHidden(true)
+                HStack(spacing: 16) {
+                    storageLegend("Used", bytes: used, color: meter)
+                    if disk.purgeableSpace > 0 {
+                        storageLegend("Purgeable", bytes: disk.purgeableSpace, color: Color.orange)
+                            .help("Purgeable space is managed by macOS and is not included in cleanup.")
+                            .accessibilityHint("Purgeable space is managed by macOS and is not included in cleanup.")
+                    }
+                }
+            } else {
+                Text("Storage details unavailable").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .workspacePanel()
     }
 
     private func storageLegend(_ label: LocalizedStringKey, bytes: Int64, color: Color) -> some View {
@@ -210,7 +226,7 @@ struct DashboardView: View {
                 .monospacedDigit()
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(palette.secondary)
         .accessibilityElement(children: .combine)
     }
 
@@ -220,8 +236,11 @@ struct DashboardView: View {
         case .idle:
             idleContent
         case .scanning:
-            ScanStudio(start: startScan)
+            ScanStudio(start: startScan, headingFocused: $headingFocused)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             progressContent
+                .padding(18)
+                .workspacePanel()
         case .completed:
             EmptyView()
         case .cleaning:
@@ -239,8 +258,15 @@ struct DashboardView: View {
     }
 
     private var idleContent: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            ScanStudio(start: startScan)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 0) {
+                ScanStudio(start: startScan, headingFocused: $headingFocused)
+                scopeDisclosure
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .workspacePanel(radius: 20)
             if !appState.allResults.isEmpty {
                 Button {
                     appState.scanState = .completed
@@ -249,15 +275,13 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.link)
             }
-            scopeDisclosure.padding(.horizontal, 5)
-            Divider()
             storageStrip
-            Divider()
             VStack(alignment: .leading, spacing: 12) {
                 Text("Tools")
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                    .padding(.leading, 5)
+                    .foregroundStyle(palette.ink)
+                    .padding(.leading, 2)
                 Grid(horizontalSpacing: 12, verticalSpacing: 10) {
                     GridRow {
                         ToolShortcut(section: .spaceExplorer, detail: "Find what uses the most disk space", open: onNavigate)
@@ -291,9 +315,11 @@ struct DashboardView: View {
                         Text("\(appState.scanCategories.count) areas")
                     }
                 }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(palette.secondary)
             }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(palette.ink)
             .accessibilityIdentifier("dashboard.scopeDisclosure")
             if showsScope {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), alignment: .leading)], alignment: .leading, spacing: 10) {
@@ -320,17 +346,38 @@ struct DashboardView: View {
                 ScanPathTicker(ticker: appState.scanTicker)
                 Spacer()
             }
-            if !appState.allResults.isEmpty {
-                Text("Found so far").font(.headline).padding(.top, 4)
-                ForEach(rankedCategories.prefix(5)) { result in
-                    HStack {
-                        Text(LocalizedStringKey(result.category.rawValue))
-                        Spacer()
-                        Text(result.formattedSize).monospacedDigit()
+            let ranked = rankedCategories
+            if let largest = ranked.first {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Found so far").font(.headline)
+                    ForEach(ranked.prefix(5)) { result in
+                        HStack(spacing: 10) {
+                            Image(systemName: result.category.icon)
+                                .foregroundStyle(result.category.color)
+                                .frame(width: 20)
+                                .accessibilityHidden(true)
+                            Text(LocalizedStringKey(result.category.rawValue))
+                                .frame(minWidth: 150, alignment: .leading)
+                            GeometryReader { proxy in
+                                let ratio = CGFloat(result.totalSize) / CGFloat(max(1, largest.totalSize))
+                                Capsule().fill(palette.ink.opacity(0.08))
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(result.category.color.gradient)
+                                            .frame(width: proxy.size.width * ratio)
+                                    }
+                            }
+                            .frame(height: 7)
+                            .accessibilityHidden(true)
+                            Text(result.formattedSize).monospacedDigit()
+                                .frame(minWidth: 90, alignment: .trailing)
+                        }
+                        .font(.callout)
+                        .accessibilityElement(children: .combine)
+                        .transition(motionEnabled ? .opacity.combined(with: .offset(y: 4)) : .identity)
                     }
-                    .font(.callout)
-                    .accessibilityElement(children: .combine)
                 }
+                .foregroundStyle(palette.ink)
+                .animation(motionEnabled ? MotionTokens.gentle : nil, value: ranked.map(\.id))
             }
         }
     }
@@ -373,7 +420,7 @@ struct DashboardView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 11)
-        .background(.regularMaterial)
+        .background(palette.surface)
         .overlay(alignment: .top) { Divider() }
     }
 
@@ -381,6 +428,8 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !categories.isEmpty {
                 DashboardCategoryEstimates(results: categories, scope: $filters.categoryScope)
+                    .padding(16)
+                    .workspacePanel()
                 HStack(spacing: 12) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -659,6 +708,7 @@ private struct DashboardItemRow: View {
 
 private struct ScanPathTicker: View {
     @ObservedObject var ticker: ScanProgressTicker
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 6) {
@@ -667,8 +717,8 @@ private struct ScanPathTicker: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .font(.caption.monospaced())
-        .foregroundStyle(.secondary)
+        .font(.callout.monospaced())
+        .foregroundStyle(WorkspacePalette(scheme).secondary)
         .accessibilityLabel("Current scan path")
         .accessibilityValue(ticker.path)
     }
@@ -813,8 +863,6 @@ private struct DashboardCategoryEstimates: View {
                 .accessibilityIdentifier("dashboard.scope.\(category.id)")
             }
         }
-        .padding(.bottom, 10)
-        .overlay(alignment: .bottom) { Divider() }
         .help("Each bar compares its category with the largest estimate. Categories can overlap.")
     }
 

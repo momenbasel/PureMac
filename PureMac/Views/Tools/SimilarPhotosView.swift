@@ -107,22 +107,17 @@ struct SimilarPhotosView: View {
     @ObservedObject var model: SimilarPhotosViewModel
 
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    header
-                    if let folder = model.folder {
-                        locationCard(folder)
-                    }
-                    content
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                header
+                if let folder = model.folder {
+                    locationCard(folder)
                 }
-                .padding(24)
-                .frame(maxWidth: 1040, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                content
             }
+            .padding(24)
+            .frame(maxWidth: 1040, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle("Similar Photos")
     }

@@ -248,7 +248,6 @@ jobs:
             --window-size 540 360 \
             --icon-size 100 \
             --icon "PureMac.app" 140 180 \
-            --hide-extension "PureMac.app" \
             --app-drop-link 400 180 \
             --no-internet-enable \
             "${DMG}" \
@@ -331,7 +330,19 @@ jobs:
               echo ""
               echo "Universal binary (Intel + Apple Silicon). Signed with Developer ID + notarized + stapled by Apple."
               echo ""
-              if [[ "${VERSION}" == "3.5.0" ]]; then
+              if [[ "${VERSION}" == "3.6.0" ]]; then
+                echo "### What changed"
+                echo ""
+                echo "- PureMac has a new icon. Overview has updated light and dark backgrounds and illustrated tool shortcuts."
+                echo "- A beam crosses the display as each scan category finishes. The percentage stays visible with Reduce Motion enabled."
+                echo "- Sidebar clicks now select the row under the pointer on newer macOS versions (#221)."
+                echo "- The Review removal bar stays visible on cleanup pages, including in smaller windows (#226)."
+                echo "- Duplicate Finder skips empty files and stays responsive when selecting or moving large groups to the Trash (#225, #228)."
+                echo "- Space Explorer avoids repeated iCloud status checks on individual files (#229)."
+                echo ""
+                echo "Thanks to @m0s4ik and @yanivstop for the fixes."
+                echo ""
+              elif [[ "${VERSION}" == "3.5.0" ]]; then
                 echo "### What changed"
                 echo ""
                 echo "- Smart Scan has a new animated progress display. The startup disk and shortcuts stay together on Overview. The animation respects Reduce Motion."

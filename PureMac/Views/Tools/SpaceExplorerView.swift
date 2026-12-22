@@ -197,7 +197,6 @@ struct SpaceExplorerView: View {
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle("Space Explorer")
     }
 

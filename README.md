@@ -130,7 +130,7 @@ Most Mac cleaners are subscription apps that hide their disk usage behind a payw
 
 ### Overview
 
-Choose **Scan this Mac** to review accessible locations. The animated dial follows scan progress. **Stop scan** keeps the results from completed categories. Results show the largest items first. Choose a category in the size breakdown, search for a filename or path, or show only selected items. Filtering keeps your selections. The review includes the full selection and shows the operation for each path.
+Choose **Scan this Mac** to review accessible locations. A beam crosses the display as each scan category finishes. The percentage stays visible with Reduce Motion enabled. **Stop scan** keeps the results from completed categories. Results show the largest items first. Choose a category in the size breakdown, search for a filename or path, or show only selected items. Filtering keeps your selections. The review includes the full selection and shows the operation for each path.
 
 Click a row to expand its details. Click its checkbox to change the selection. **Select All** skips items marked with a hand, including downloaded Mail attachments. Select these individually. **Deselect All** clears all matching selections. After cleaning a category, the remaining results and **Cleanup receipt** stay available.
 
@@ -169,7 +169,7 @@ Local iPhone and iPad backups have a separate manual review. Nothing is preselec
 
 **Space Explorer** measures the allocated space inside a folder you choose. Press **⌘F** to find an entry in the current folder. Drill into directories, use Back to return to the previous folder and its filter, or start a duplicate search there. Rescan refreshes its measurements. Hard links and fully shared APFS clones count once per scanned tree. Allocated size is an estimate of what a deletion could release. Packages are measured without exposing their contents as navigable folders. Skipped and inaccessible items are reported.
 
-**Duplicate Finder** groups files with matching sizes and SHA-256 content hashes. Hard links are not counted as separate recoverable copies. Choose which copy to keep. Selected extras move to the Trash only after confirmation and a fresh check of both the keeper and the selected files. Emptying the Trash is a separate step.
+**Duplicate Finder** skips empty files and groups nonempty files with matching sizes and SHA-256 content hashes. Hard links are not counted as separate recoverable copies. Choose which copy to keep. Selected extras move to the Trash only after confirmation and a fresh check of both the keeper and the selected files. Emptying the Trash is a separate step.
 
 **Similar Photos** compares image thumbnails using perceptual hashes, color, and aspect ratio. Review likely matches side by side and reveal them in Finder. Similarity is an estimate, so this tool does not remove photos. Each scan checks up to 500 images and 10,000 directory entries, with a visible notice when a limit is reached. Photo libraries, app packages, symbolic links, and cloud-only files are skipped.
 

@@ -17,21 +17,16 @@ struct ProtectionView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    auditContent
-                    permissionsCard
-                    browserPrivacyCard
-                }
-                .frame(maxWidth: 920, alignment: .leading)
-                .padding(24)
-                .frame(maxWidth: .infinity)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                auditContent
+                permissionsCard
+                browserPrivacyCard
             }
+            .frame(maxWidth: 920, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
         .navigationTitle("Protection")
         .onDisappear {
