@@ -137,10 +137,13 @@ struct CategoryDetailView: View {
                 Text(LocalizedStringKey(category.rawValue))
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
+                // No fixedSize here: SwiftUI measures the page's minimum height
+                // at a near-zero width, where fixedSize wraps this one word per
+                // line and pushes the Review removal bar out of the window.
                 Text(LocalizedStringKey(category.description))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
                 if let result {
                     Text("\(result.itemCount) items · \(result.formattedSize) found")
                         .font(.caption.monospacedDigit())
