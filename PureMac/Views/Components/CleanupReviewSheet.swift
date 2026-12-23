@@ -47,7 +47,7 @@ struct CleanupReviewSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("cleanup.review.cancel")
                 Button(role: keepsEverything(operations) ? nil : .destructive, action: confirm) {
-                    if keepsEverything(operations) { Text("Remove Downloads") }
+                    if keepsEverything(operations) { Text("Remove Local Copy Only") }
                     else if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
                     else if operations.count == 1, operations[.trash] != nil { Text("Move to Trash") }
                     else { Text("Remove Selected (\(selection.items.count))") }
@@ -73,7 +73,7 @@ struct CleanupReviewSheet: View {
         if keepsEverything(operations) {
             Text("Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them.")
         } else if operations[.removeDownload] != nil {
-            Text("Items marked Keep in iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone.")
+            Text("Items marked iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone.")
         } else if operations.count == 1, operations[.delete] != nil {
             Text("This will permanently delete the selected files. This cannot be undone.")
         } else if operations.count == 1, operations[.trash] != nil {
@@ -113,6 +113,9 @@ struct CleanupReviewSheet: View {
                     }
                 } header: {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        if operation == .removeDownload {
+                            Image(systemName: "icloud").accessibilityHidden(true)
+                        }
                         Text(operation.title)
                             .font(.headline)
                             .accessibilityAddTraits(.isHeader)
@@ -269,6 +272,33 @@ struct CleanupReceiptView: View {
             }
         }
         .buttonStyle(.link)
+    }
+}
+
+/// How many selected items are in iCloud, and what cleanup does to them.
+struct LocalCopySummary: View {
+    let count: Int
+    let bytes: Int64
+
+    var body: some View {
+        Label("Remove local copy only: \(count) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))", systemImage: "icloud")
+            .font(.caption.weight(.medium).monospacedDigit())
+            .foregroundStyle(Color.accentColor)
+    }
+}
+
+/// Says which copy the size of an iCloud item is about.
+struct CleanupSizeNote: View {
+    let item: CleanableItem
+
+    var body: some View {
+        if item.storage != .local {
+            Text(item.storage == .downloaded ? "On this Mac" : "In iCloud")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
     }
 }
 

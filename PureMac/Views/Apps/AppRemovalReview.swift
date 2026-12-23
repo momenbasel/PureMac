@@ -101,7 +101,7 @@ private struct AppRemovalSheet: View {
 
     @ViewBuilder private var confirmLabel: some View {
         if review.stage == .permanent { Text("Delete Permanently") }
-        else if removesOnlyDownloads { Text("Remove Downloads") }
+        else if removesOnlyDownloads { Text("Remove Local Copy Only") }
         else if removesDownloads { Text("Remove Selected (\(review.pendingFiles.count))") }
         else { Text("Move to Trash") }
     }

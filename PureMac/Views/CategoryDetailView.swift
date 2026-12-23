@@ -216,6 +216,8 @@ struct CategoryDetailView: View {
     private struct SelectionSummary {
         var count = 0
         var size: Int64 = 0
+        var cloudCount = 0
+        var cloudSize: Int64 = 0
         var hidden = 0
         var canSelectMore = false
         var canDeselect = false
@@ -229,6 +231,10 @@ struct CategoryDetailView: View {
             if selection.isSelected(item) {
                 summary.count += 1
                 summary.size += item.size
+                if item.storage != .local {
+                    summary.cloudCount += 1
+                    summary.cloudSize += item.size
+                }
                 if isVisible { summary.canDeselect = true }
                 else if visibleIDs != nil { summary.hidden += 1 }
             } else if isVisible && !item.selectOnlyByHand && selection.isAvailable(item) {
@@ -243,11 +249,20 @@ struct CategoryDetailView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(summary.count) selected · \(ByteCountFormatter.string(fromByteCount: summary.size, countStyle: .file))")
                     .font(.headline.monospacedDigit())
-                Text(CleaningCategory.inUserFolders.contains(category)
-                     ? "Files in iCloud stay in iCloud. Other files are deleted permanently."
-                     : "Cleanup permanently removes files unless marked Move to Trash.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if summary.cloudCount > 0 {
+                    LocalCopySummary(count: summary.cloudCount, bytes: summary.cloudSize)
+                    if summary.cloudCount < summary.count {
+                        Label("Delete permanently: \(summary.count - summary.cloudCount) · \(ByteCountFormatter.string(fromByteCount: summary.size - summary.cloudSize, countStyle: .file))", systemImage: "trash")
+                            .font(.caption.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.red)
+                    }
+                } else {
+                    Text(CleaningCategory.inUserFolders.contains(category)
+                         ? "Files in iCloud stay in iCloud. Other files are deleted permanently."
+                         : "Cleanup permanently removes files unless marked Move to Trash.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if summary.hidden > 0 {
                     Text("Includes \(summary.hidden) selected items hidden by filters.")
                         .font(.caption)
@@ -266,7 +281,8 @@ struct CategoryDetailView: View {
                 guard !selected.isEmpty else { return }
                 pendingReview = CleanupSelection(items: selected)
             } label: {
-                Text("Review removal")
+                if summary.count > 0 && summary.cloudCount == summary.count { Text("Remove Local Copy Only") }
+                else { Text("Review removal") }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.regular)
@@ -393,9 +409,12 @@ private struct CleanupFileRow: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 78, alignment: .trailing)
             }
-            Text(item.formattedSize)
-                .font(.system(size: 13, weight: .medium, design: .monospaced))
-                .frame(width: 85, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(item.formattedSize)
+                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                CleanupSizeNote(item: item)
+            }
+            .frame(width: 85, alignment: .trailing)
             if !item.isActionItem {
                 Button { reveal() } label: { Image(systemName: "arrow.up.forward.square") }
                     .buttonStyle(.borderless)

@@ -290,7 +290,7 @@ enum CleanupOperation: CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .removeDownload: return String(localized: "Keep in iCloud · Remove download")
+        case .removeDownload: return String(localized: "iCloud · Remove local copy only")
         case .delete: return String(localized: "Permanent · Delete files")
         case .trash: return String(localized: "Move to Trash")
         case .docker: return String(format: String(localized: "Permanent · %@"), "docker system prune -f")
@@ -354,7 +354,7 @@ enum AppRemovalSource: Equatable, Sendable {
 
 enum AppRemovalOutcome: String, Sendable {
     case ready = "Move to Trash"
-    case removeDownload = "Keep in iCloud · Remove download"
+    case removeDownload = "iCloud · Remove local copy only"
     case keptInCloud = "Kept in iCloud only"
     case trashed = "Moved to Trash"
     case restored = "Put back"

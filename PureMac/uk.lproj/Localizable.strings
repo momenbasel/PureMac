@@ -1231,10 +1231,10 @@
 "CPU + °C" = "CPU + °C";
 "Measure actual disk usage" = "Враховувати фактично зайняте місце на диску";
 "Leaves out files kept only in iCloud, because they take no space on this Mac. Turn this off to list files by their full size." = "Не показує файли, що зберігаються лише в iCloud, бо вони не займають місця на цьому Mac. Вимкніть, щоб показувати файли за їхнім повним розміром.";
-"Keep in iCloud · Remove download" = "Залишити в iCloud · Вилучити завантаження";
-"Remove Downloads" = "Вилучити завантаження";
+"iCloud · Remove local copy only" = "iCloud · Вилучити лише локальну копію";
+"Remove Local Copy Only" = "Вилучити лише локальну копію";
 "Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them." = "Вилучаються лише копії на цьому Mac. Файли залишаються в iCloud і завантажуються знову під час відкриття.";
-"Items marked Keep in iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Об’єкти з позначкою «Залишити в iCloud» залишаються в iCloud, вилучаються лише їхні копії на цьому Mac. Об’єкти з позначкою «Назавжди» відновити неможливо.";
+"Items marked iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Об’єкти з позначкою «iCloud» залишаються в iCloud, вилучаються лише їхні копії на цьому Mac. Об’єкти з позначкою «Назавжди» відновити неможливо.";
 "Kept in iCloud only" = "Залишено лише в iCloud";
 "In iCloud. Cleanup removes only the copy on this Mac." = "В iCloud. Очищення вилучає лише копію на цьому Mac.";
 "Only in iCloud. There is no copy on this Mac to remove." = "Лише в iCloud. На цьому Mac немає копії для вилучення.";
@@ -1247,3 +1247,6 @@
 "Files in iCloud stay in iCloud, and only their copies on this Mac are removed. Other files move to Trash." = "Файли в iCloud залишаються в iCloud, вилучаються лише їхні копії на цьому Mac. Інші файли переміщуються в Смітник.";
 "%lld files were kept in iCloud. Removing their copies freed %@ on this Mac." = "Залишено файлів в iCloud: %lld. Вилучення їхніх копій звільнило %@ на цьому Mac.";
 "%@ in this folder is not in iCloud and stays on this Mac." = "%@ у цій папці немає в iCloud, ці дані залишаються на цьому Mac.";
+"Remove local copy only: %lld · %@" = "Вилучити лише локальну копію: %lld · %@";
+"Delete permanently: %lld · %@" = "Вилучити безповоротно: %lld · %@";
+"On this Mac" = "На цьому Mac";

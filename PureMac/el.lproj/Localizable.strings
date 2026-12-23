@@ -1231,10 +1231,10 @@
 "CPU + °C" = "CPU + °C";
 "Measure actual disk usage" = "Μέτρηση πραγματικής χρήσης δίσκου";
 "Leaves out files kept only in iCloud, because they take no space on this Mac. Turn this off to list files by their full size." = "Παραλείπει αρχεία που βρίσκονται μόνο στο iCloud, επειδή δεν καταλαμβάνουν χώρο σε αυτό το Mac. Απενεργοποιήστε το για να εμφανίζονται τα αρχεία με το πλήρες μέγεθός τους.";
-"Keep in iCloud · Remove download" = "Διατήρηση στο iCloud · Αφαίρεση λήψης";
-"Remove Downloads" = "Αφαίρεση λήψεων";
+"iCloud · Remove local copy only" = "iCloud · Αφαίρεση μόνο του τοπικού αντιγράφου";
+"Remove Local Copy Only" = "Αφαίρεση μόνο του τοπικού αντιγράφου";
 "Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them." = "Αφαιρούνται μόνο τα αντίγραφα σε αυτό το Mac. Τα αρχεία παραμένουν στο iCloud και γίνεται ξανά λήψη τους όταν τα ανοίγετε.";
-"Items marked Keep in iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Τα στοιχεία με την ένδειξη «Διατήρηση στο iCloud» παραμένουν στο iCloud και αφαιρούνται μόνο τα αντίγραφά τους σε αυτό το Mac. Τα στοιχεία με την ένδειξη «Οριστική ενέργεια» δεν μπορούν να αναιρεθούν.";
+"Items marked iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Τα στοιχεία με την ένδειξη «iCloud» παραμένουν στο iCloud και αφαιρούνται μόνο τα αντίγραφά τους σε αυτό το Mac. Τα στοιχεία με την ένδειξη «Οριστική ενέργεια» δεν μπορούν να αναιρεθούν.";
 "Kept in iCloud only" = "Διατηρήθηκε μόνο στο iCloud";
 "In iCloud. Cleanup removes only the copy on this Mac." = "Στο iCloud. Ο καθαρισμός αφαιρεί μόνο το αντίγραφο σε αυτό το Mac.";
 "Only in iCloud. There is no copy on this Mac to remove." = "Μόνο στο iCloud. Δεν υπάρχει αντίγραφο σε αυτό το Mac για αφαίρεση.";
@@ -1247,3 +1247,6 @@
 "Files in iCloud stay in iCloud, and only their copies on this Mac are removed. Other files move to Trash." = "Τα αρχεία στο iCloud παραμένουν στο iCloud και αφαιρούνται μόνο τα αντίγραφά τους σε αυτό το Mac. Τα υπόλοιπα αρχεία μετακινούνται στον Κάδο.";
 "%lld files were kept in iCloud. Removing their copies freed %@ on this Mac." = "%lld αρχεία παρέμειναν στο iCloud. Η αφαίρεση των αντιγράφων τους απελευθέρωσε %@ σε αυτό το Mac.";
 "%@ in this folder is not in iCloud and stays on this Mac." = "%@ σε αυτόν τον φάκελο δεν βρίσκονται στο iCloud και παραμένουν σε αυτό το Mac.";
+"Remove local copy only: %lld · %@" = "Αφαίρεση μόνο του τοπικού αντιγράφου: %lld · %@";
+"Delete permanently: %lld · %@" = "Μόνιμη διαγραφή: %lld · %@";
+"On this Mac" = "Σε αυτό το Mac";

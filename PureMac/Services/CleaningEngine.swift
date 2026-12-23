@@ -163,7 +163,7 @@ actor CleaningEngine {
             result.receiptRows = [.init(item: item, disposition: .keptInCloud, bytes: removed.freed, detail: removed.note)]
         } catch {
             let detail = error.localizedDescription
-            Logger.shared.log("Remove download failed: \(item.path): \(error)", level: .warning)
+            Logger.shared.log("Remove local copy failed: \(item.path): \(error)", level: .warning)
             result.skippedPaths.insert(item.path)
             result.receiptRows = [.init(item: item, disposition: .skipped, detail: detail)]
         }

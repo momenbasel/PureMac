@@ -1231,10 +1231,10 @@
 "CPU + °C" = "CPU + °C";
 "Measure actual disk usage" = "Medir o uso real do disco";
 "Leaves out files kept only in iCloud, because they take no space on this Mac. Turn this off to list files by their full size." = "Ignora arquivos mantidos somente no iCloud, pois eles não ocupam espaço neste Mac. Desative para listar os arquivos pelo tamanho completo.";
-"Keep in iCloud · Remove download" = "Manter no iCloud · Remover download";
-"Remove Downloads" = "Remover downloads";
+"iCloud · Remove local copy only" = "iCloud · Remover somente a cópia local";
+"Remove Local Copy Only" = "Remover somente a cópia local";
 "Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them." = "Somente as cópias neste Mac são removidas. Os arquivos permanecem no iCloud e são baixados novamente quando você os abre.";
-"Items marked Keep in iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Os itens marcados como Manter no iCloud permanecem no iCloud, e somente as cópias neste Mac são removidas. Os itens marcados como Permanente não podem ser desfeitos.";
+"Items marked iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone." = "Os itens marcados como iCloud permanecem no iCloud, e somente as cópias neste Mac são removidas. Os itens marcados como Permanente não podem ser desfeitos.";
 "Kept in iCloud only" = "Mantido somente no iCloud";
 "In iCloud. Cleanup removes only the copy on this Mac." = "No iCloud. A limpeza remove somente a cópia neste Mac.";
 "Only in iCloud. There is no copy on this Mac to remove." = "Somente no iCloud. Não há cópia neste Mac para remover.";
@@ -1247,3 +1247,6 @@
 "Files in iCloud stay in iCloud, and only their copies on this Mac are removed. Other files move to Trash." = "Os arquivos no iCloud permanecem no iCloud, e somente as cópias neste Mac são removidas. Os outros arquivos são movidos para o Lixo.";
 "%lld files were kept in iCloud. Removing their copies freed %@ on this Mac." = "%lld arquivos permaneceram no iCloud. A remoção das cópias liberou %@ neste Mac.";
 "%@ in this folder is not in iCloud and stays on this Mac." = "%@ desta pasta não estão no iCloud e permanecem neste Mac.";
+"Remove local copy only: %lld · %@" = "Remover somente a cópia local: %lld · %@";
+"Delete permanently: %lld · %@" = "Apagar permanentemente: %lld · %@";
+"On this Mac" = "Neste Mac";

@@ -416,7 +416,7 @@ final class AppState: ObservableObject {
                 updated.recoveryError = try cloudFiles.removeDownload(file.url).note
                 updated.outcome = .keptInCloud
             } catch {
-                Logger.shared.log("Remove download failed: \(file.url.path): \(error)", level: .warning)
+                Logger.shared.log("Remove local copy failed: \(file.url.path): \(error)", level: .warning)
                 updated.outcome = .failed
                 updated.recoveryError = error.localizedDescription
             }

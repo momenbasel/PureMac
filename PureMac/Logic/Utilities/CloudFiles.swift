@@ -3,15 +3,17 @@ import Foundation
 /// Where the contents of a file or folder are kept. Deleting an item that is in
 /// iCloud deletes it from every device, so cleanup may only delete `.local` items.
 enum FileStorage: Equatable, Sendable {
+    /// Not in iCloud. Downloaded files of other sync providers count as local.
     case local
     /// In iCloud, with a copy on this Mac. A folder counts as downloaded even
     /// when only some of its files are.
     case downloaded
-    /// In iCloud, with no copy on this Mac.
+    /// No copy on this Mac. Cleanup leaves these alone, whichever service has
+    /// the contents.
     case cloudOnly
 }
 
-/// iCloud state and the "Remove Download" action. A value so tests can stand in
+/// iCloud state and the "Remove Local Copy Only" action. A value so tests can stand in
 /// for iCloud, which no fixture folder can reproduce.
 struct CloudFiles: Sendable {
     enum Failure: LocalizedError {
@@ -50,7 +52,7 @@ struct CloudFiles: Sendable {
             guard let allocation = FileAllocation(at: url) else { return nil }
             if allocation.isDataless { return .cloudOnly }
             return storage(isUbiquitous: values(of: url, for: [.isUbiquitousItemKey])?.isUbiquitousItem,
-                           inSyncedFolder: isInSyncedFolder(url))
+                           syncProvider: syncProvider(of: url))
         },
         removeDownload: { url in
             // macOS refuses to evict a file that is not uploaded, but only says
@@ -71,22 +73,30 @@ struct CloudFiles: Sendable {
     /// macOS answers true for a file in iCloud, false for one in a synced folder
     /// but left out of syncing, and nil outside synced folders. A nil inside a
     /// synced folder is therefore unknown, not local.
-    static func storage(isUbiquitous: Bool?, inSyncedFolder: Bool) -> FileStorage? {
+    ///
+    /// macOS gives the same answers for Google Drive, Dropbox, and others, so the
+    /// provider decides whether they are about iCloud. Before macOS 14, iCloud
+    /// folders name no provider.
+    static func storage(isUbiquitous: Bool?, syncProvider: String?) -> FileStorage? {
+        if let syncProvider, !syncProvider.hasPrefix("com.apple.CloudDocs.") { return .local }
         switch isUbiquitous {
         case true?: return .downloaded
         case false?: return .local
-        case nil: return inSyncedFolder ? nil : .local
+        case nil: return syncProvider == nil ? .local : nil
         }
     }
 
-    /// macOS marks the top folder of each synced tree, such as ~/Documents.
-    private static func isInSyncedFolder(_ url: URL) -> Bool {
+    /// macOS marks the top folder of each synced tree, such as ~/Documents, with
+    /// the provider that syncs it. nil outside synced folders.
+    private static func syncProvider(of url: URL) -> String? {
         var folder = url.standardizedFileURL
+        var value = [UInt8](repeating: 0, count: 1024)
         while folder.path != "/" {
-            if getxattr(folder.path, "com.apple.file-provider-domain-id", nil, 0, 0, 0) >= 0 { return true }
+            let count = getxattr(folder.path, "com.apple.file-provider-domain-id", &value, value.count, 0, 0)
+            if count >= 0 { return String(decoding: value[..<count], as: UTF8.self) }
             folder.deleteLastPathComponent()
         }
-        return false
+        return nil
     }
 
     /// Before macOS 14, iCloud Drive swaps the file for a hidden ".name.icloud"

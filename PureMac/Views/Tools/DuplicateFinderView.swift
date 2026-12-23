@@ -399,7 +399,7 @@ struct DuplicateFinderView: View {
     @ViewBuilder private var removalLabel: some View {
         switch model.removal {
         case .trash: Text("Move to Trash")
-        case .removeDownloads: Text("Remove Downloads")
+        case .removeDownloads: Text("Remove Local Copy Only")
         case .both: Text("Remove Selected (\(model.selectedIDs.count))")
         }
     }

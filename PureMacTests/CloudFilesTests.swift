@@ -75,10 +75,18 @@ final class CloudFilesTests: XCTestCase {
     }
 
     func testMissingICloudAnswerIsLocalOnlyOutsideSyncedFolders() {
-        XCTAssertEqual(CloudFiles.storage(isUbiquitous: nil, inSyncedFolder: false), .local)
-        XCTAssertNil(CloudFiles.storage(isUbiquitous: nil, inSyncedFolder: true))
-        XCTAssertEqual(CloudFiles.storage(isUbiquitous: false, inSyncedFolder: true), .local)
-        XCTAssertEqual(CloudFiles.storage(isUbiquitous: true, inSyncedFolder: true), .downloaded)
+        let iCloud = "com.apple.CloudDocs.iCloudDriveFileProvider/1234"
+        XCTAssertEqual(CloudFiles.storage(isUbiquitous: nil, syncProvider: nil), .local)
+        XCTAssertNil(CloudFiles.storage(isUbiquitous: nil, syncProvider: iCloud))
+        XCTAssertEqual(CloudFiles.storage(isUbiquitous: false, syncProvider: iCloud), .local)
+        XCTAssertEqual(CloudFiles.storage(isUbiquitous: true, syncProvider: iCloud), .downloaded)
+        XCTAssertEqual(CloudFiles.storage(isUbiquitous: true, syncProvider: nil), .downloaded)
+    }
+
+    func testFilesOfOtherSyncProvidersAreNotTakenForICloudFiles() {
+        for answer in [true, false, nil] {
+            XCTAssertEqual(CloudFiles.storage(isUbiquitous: answer, syncProvider: "com.google.drivefs.fpext/1234"), .local)
+        }
     }
 
     func testSingleFilesOutsideUserFoldersAreMeasuredOnDiskToo() async throws {
