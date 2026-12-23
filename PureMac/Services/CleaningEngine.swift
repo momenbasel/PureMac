@@ -239,6 +239,26 @@ actor CleaningEngine {
             return result
         }
 
+        if item.isSimulatorReset {
+            guard item.category == .xcodeJunk, item.reviewedIdentity == .virtual,
+                  let id = item.simulatorResetID else {
+                result.errors.append(String(localized: "Scan and review this simulator before resetting it."))
+                return result
+            }
+            guard SimulatorRuntimeSupport.isXcrunAvailable() else {
+                result.errors.append(SimulatorRuntimeSupport.missingXcrunMessage)
+                return result
+            }
+            do {
+                result.freedSpace = try await SimulatorResetSupport.erase(id: id)
+                result.itemsCleaned = 1
+                result.cleanedPaths.insert(item.path)
+            } catch {
+                result.errors.append(String(localized: "Simulator reset failed: \(error.localizedDescription)"))
+            }
+            return result
+        }
+
         if let runtimeID = item.simctlRuntimeIdentifier {
             // Simulator runtimes live in CoreSimulator's secure storage;
             // deleting the mount path by hand leaves orphaned disk images.

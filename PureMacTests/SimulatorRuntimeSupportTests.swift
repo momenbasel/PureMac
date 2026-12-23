@@ -3,6 +3,136 @@ import XCTest
 
 final class SimulatorRuntimeSupportTests: XCTestCase {
 
+    func testResetRowsIncludeRunningAndShutDownDevicesButNeverUnavailableOrTransitionalDevices() throws {
+        let json = """
+        {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-3":[
+            {"udid":"11111111-1111-1111-1111-111111111111","name":"iPhone 18 Pro","isAvailable":true,"state":"Shutdown","dataPathSize":12000},
+            {"udid":"22222222-2222-2222-2222-222222222222","name":"Running","isAvailable":true,"state":"Booted"},
+            {"udid":"33333333-3333-3333-3333-333333333333","name":"Unavailable","isAvailable":false,"state":"Shutdown"},
+            {"udid":"all","name":"Invalid","isAvailable":true,"state":"Shutdown"},
+            {"udid":"44444444-4444-4444-4444-444444444444","name":"Changing","isAvailable":true,"state":"Shutting Down"}
+        ]}}
+        """
+        let list = try JSONDecoder().decode(SimulatorResetSupport.DeviceList.self, from: Data(json.utf8))
+        let rows = SimulatorResetSupport.makeCleanableItems(from: list)
+        let item = try XCTUnwrap(rows.first { $0.simulatorResetID?.uuidString == "11111111-1111-1111-1111-111111111111" })
+        let running = try XCTUnwrap(rows.first { $0.simulatorResetID?.uuidString == "22222222-2222-2222-2222-222222222222" })
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertFalse(running.isSelected)
+        XCTAssertTrue(running.selectOnlyByHand)
+        XCTAssertTrue(item.name.contains("iPhone 18 Pro"))
+        XCTAssertTrue(item.name.contains("iOS 27.3"))
+        XCTAssertEqual(item.size, 12_000)
+        XCTAssertEqual(item.category, .xcodeJunk)
+        XCTAssertFalse(item.isSelected)
+        XCTAssertTrue(item.selectOnlyByHand)
+        XCTAssertTrue(item.isActionItem)
+        XCTAssertNil(item.simctlRuntimeIdentifier)
+        XCTAssertEqual(item.simulatorResetID?.uuidString, "11111111-1111-1111-1111-111111111111")
+        XCTAssertEqual(CleanupOperation(item), .simulatorReset)
+    }
+
+    func testEraseTargetsOnlyReviewedDeviceAndMeasuresSizeChange() async throws {
+        let id = UUID()
+        var commands: [[String]] = []
+        let freed = try await SimulatorResetSupport.erase(id: id) { args, _ in
+            commands.append(args)
+            switch commands.count {
+            case 1: return self.deviceListOutput(id: id, size: 12_000)
+            case 2: return .init(stdout: Data(), stderr: Data(), status: 0)
+            default: return self.deviceListOutput(id: id, size: 2_000)
+            }
+        }
+        let list = ["list", "devices", "available", "-j"]
+        XCTAssertEqual(commands, [list, ["erase", id.uuidString], list])
+        XCTAssertEqual(freed, 10_000)
+    }
+
+    func testEraseShutsDownOnlyTheSelectedRunningDeviceBeforeErasing() async throws {
+        let id = UUID()
+        var commands: [[String]] = []
+        let freed = try await SimulatorResetSupport.erase(id: id) { args, _ in
+            commands.append(args)
+            switch commands.count {
+            case 1: return self.deviceListOutput(id: id, state: "Booted", size: 12_000)
+            case 3: return self.deviceListOutput(id: id, size: 12_000)
+            case 5: return self.deviceListOutput(id: id, size: 2_000)
+            default: return .init(stdout: Data(), stderr: Data(), status: 0)
+            }
+        }
+        let list = ["list", "devices", "available", "-j"]
+        XCTAssertEqual(commands, [list, ["shutdown", id.uuidString], list, ["erase", id.uuidString], list])
+        XCTAssertEqual(freed, 10_000)
+    }
+
+    func testEraseDoesNotRunIfShutdownFailsOrTheDeviceIsStillRunning() async {
+        let id = UUID()
+        let list = ["list", "devices", "available", "-j"]
+        for shutdownStatus: Int32 in [0, 1] {
+            var commands: [[String]] = []
+            do {
+                _ = try await SimulatorResetSupport.erase(id: id) { args, _ in
+                    commands.append(args)
+                    return args.first == "list" ? self.deviceListOutput(id: id, state: "Booted", size: 12_000)
+                        : .init(stdout: Data(), stderr: Data(), status: shutdownStatus)
+                }
+                XCTFail("The simulator was still running after shutdown")
+            } catch {
+                let expected = [list, ["shutdown", id.uuidString]] + (shutdownStatus == 0 ? [list] : [])
+                XCTAssertEqual(commands, expected)
+            }
+        }
+    }
+
+    func testMissingSimctlSizeFallsBackToMeasuringDeviceDataDirectory() throws {
+        let id = UUID()
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
+        let directory = parent.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let device = SimulatorResetSupport.Device(udid: id.uuidString, name: "Fixture", state: "Shutdown",
+                                                   isAvailable: true, dataPath: directory.path, dataPathSize: nil)
+        XCTAssertEqual(device.dataSize, 0)
+        try Data(repeating: 1, count: 8_192).write(to: directory.appendingPathComponent("payload"))
+        XCTAssertGreaterThan(try XCTUnwrap(device.dataSize), 0)
+    }
+
+    func testFailedEraseIsNotReportedAsSuccess() async {
+        let id = UUID()
+        var commands: [[String]] = []
+        do {
+            _ = try await SimulatorResetSupport.erase(id: id) { args, _ in
+                commands.append(args)
+                return args.first == "list" ? self.deviceListOutput(id: id, size: 12_000)
+                    : .init(stdout: Data(), stderr: Data("Device is busy".utf8), status: 1)
+            }
+            XCTFail("Nonzero exit status must be surfaced as an error")
+        } catch {
+            XCTAssertEqual(commands, [["list", "devices", "available", "-j"], ["erase", id.uuidString]])
+        }
+    }
+
+    func testCleaningEngineRejectsUnreviewedAndNonUUIDResetTargets() async {
+        let prefix = CleanableItem.simctlResetPathPrefix
+        let unreviewed = CleanableItem(name: "Unreviewed", path: prefix + UUID().uuidString,
+                                       size: 100, category: .xcodeJunk, isSelected: false, lastModified: nil)
+        let invalid = CleanableItem(name: "Invalid", path: prefix + "all",
+                                    size: 100, category: .xcodeJunk, isSelected: false, lastModified: nil)
+        let reviewedInvalid = CleanupSelection(items: [invalid]).items[0]
+        let result = await CleaningEngine().cleanItems([unreviewed, reviewedInvalid]) { _ in }
+        XCTAssertEqual(result.itemsCleaned, 0)
+        XCTAssertEqual(result.receiptRows.map(\.disposition), [.failed, .failed])
+    }
+
+    private func deviceListOutput(id: UUID, state: String = "Shutdown", size: Int64) -> BrewProcessOutput {
+        let json = """
+        {"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-3":[
+            {"udid":"\(id.uuidString)","name":"iPhone 18 Pro","isAvailable":true,"state":"\(state)","dataPathSize":\(size)}
+        ]}}
+        """
+        return .init(stdout: Data(json.utf8), stderr: Data(), status: 0)
+    }
+
     // MARK: - JSON list parsing
 
     func testParseRuntimeListJSONExtractsFieldsAndSortsBySizeDescending() throws {

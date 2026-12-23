@@ -49,6 +49,7 @@ struct CleanupReviewSheet: View {
                 Button(role: .destructive, action: confirm) {
                     if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
                     else if operations.count == 1, operations[.trash] != nil { Text("Move to Trash") }
+                    else if operations.count == 1, operations[.simulatorReset] != nil { Text("Reset Simulators") }
                     else { Text("Remove Selected (\(selection.items.count))") }
                 }
                     .buttonStyle(.borderedProminent)
@@ -69,8 +70,11 @@ struct CleanupReviewSheet: View {
             Text("This will permanently delete the selected files. This cannot be undone.")
         } else if operations.count == 1, operations[.trash] != nil {
             Text("You can recover these items until the Trash is emptied.")
-        } else {
+        } else if operations.count != 1 || operations[.simulatorReset] == nil {
             Text("Files and cleanup actions marked Permanent cannot be undone. Items marked Move to Trash can be recovered until the Trash is emptied.")
+        }
+        if operations[.simulatorReset] != nil {
+            Text("Running simulators selected for reset will be shut down first. Reset permanently erases their apps, data, and settings without deleting the simulator or its runtime.")
         }
     }
 
