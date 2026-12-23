@@ -688,11 +688,8 @@ private struct DashboardItemRow: View {
                             .accessibilityHidden(true)
                     }
                 }
-                if !available {
-                    Text("Changed since review. Scan again to review this item.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                CleanupItemNote(item: item, available: available)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(LocalizedStringKey(item.category.rawValue))

@@ -26,6 +26,7 @@ struct DuplicateFile: Identifiable, Hashable, Sendable {
     let modifiedAt: Date?
     let digest: String
     let identity: DuplicateFileIdentity
+    var storage: FileStorage = .local
 
     var id: URL { url }
 }
@@ -117,8 +118,11 @@ struct DuplicateTrashFailure: Identifiable, Hashable, Sendable {
 }
 
 struct DuplicateTrashReport: Hashable, Sendable {
-    let trashedFiles: [DuplicateFile]
-    let failures: [DuplicateTrashFailure]
+    var trashedFiles: [DuplicateFile] = []
+    /// Copies in iCloud. They stay there, and only the ones on this Mac are gone.
+    var keptInCloud: [DuplicateFile] = []
+    var bytesFreedFromCloudFiles: Int64 = 0
+    var failures: [DuplicateTrashFailure] = []
 
     var bytesMovedToTrash: Int64 { trashedFiles.reduce(0) { $0 + $1.size } }
 }
@@ -163,15 +167,18 @@ actor DuplicateFinder {
     }
 
     private let fileManager: FileManager
+    private let cloudFiles: CloudFiles
     private let trashHandler: TrashHandler
     private let preTrashHandler: PreTrashHandler?
 
     init(
         fileManager: FileManager = .default,
+        cloudFiles: CloudFiles = .live,
         trashHandler: TrashHandler? = nil,
         preTrashHandler: PreTrashHandler? = nil
     ) {
         self.fileManager = fileManager
+        self.cloudFiles = cloudFiles
         self.preTrashHandler = preTrashHandler
         self.trashHandler = trashHandler ?? { url in
             var resultingURL: NSURL?
@@ -298,16 +305,19 @@ actor DuplicateFinder {
                 let digest = try Self.hashFile(at: candidate.url)
                 if Self.identity(at: candidate.url) != candidate.identity {
                     skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .changedDuringScan, detail: nil))
-                } else {
+                } else if let storage = cloudFiles.storage(candidate.url) {
                     let file = DuplicateFile(
                         url: candidate.url,
                         size: candidate.identity.size,
                         modifiedAt: candidate.modifiedAt,
                         digest: digest,
-                        identity: candidate.identity
+                        identity: candidate.identity,
+                        storage: storage
                     )
                     filesByDigest[DigestKey(size: candidate.identity.size, digest: digest), default: []].append(file)
                     bytesHashed += candidate.identity.size
+                } else {
+                    skipped.append(DuplicateSkippedFile(url: candidate.url, reason: .unreadable, detail: nil))
                 }
             } catch is CancellationError {
                 throw CancellationError()
@@ -359,6 +369,8 @@ actor DuplicateFinder {
         )
     }
 
+    /// Moves local copies to Trash. A copy in iCloud is never moved: only its
+    /// download on this Mac is removed.
     func moveToTrash(group: DuplicateGroup, selectedIDs: Set<URL>) throws -> DuplicateTrashReport {
         guard !selectedIDs.contains(group.keeper.url) else {
             throw DuplicateFinderError.invalidSelection(group.keeper.url.path)
@@ -369,7 +381,7 @@ actor DuplicateFinder {
             throw DuplicateFinderError.invalidSelection(unknownPath)
         }
         guard !selectedFiles.isEmpty else {
-            return DuplicateTrashReport(trashedFiles: [], failures: [])
+            return DuplicateTrashReport()
         }
 
         try Self.validateKeeper(group.keeper, expectedDigest: group.digest)
@@ -381,8 +393,7 @@ actor DuplicateFinder {
             }
         }
 
-        var trashed: [DuplicateFile] = []
-        var failures: [DuplicateTrashFailure] = []
+        var report = DuplicateTrashReport()
         for file in selectedFiles {
             do {
                 try Self.validateKeeper(group.keeper, expectedDigest: group.digest)
@@ -391,24 +402,30 @@ actor DuplicateFinder {
                 try Self.validateKeeper(group.keeper, expectedDigest: group.digest)
                 try Self.validateSelectedFile(file, expectedDigest: group.digest)
                 try Task.checkCancellation()
-                try trashHandler(file.url)
-                trashed.append(file)
+                guard cloudFiles.storage(file.url) == file.storage else {
+                    throw DuplicateFinderError.fileChanged(file.url.path)
+                }
+                if file.storage == .local {
+                    try trashHandler(file.url)
+                    report.trashedFiles.append(file)
+                } else {
+                    report.bytesFreedFromCloudFiles += try cloudFiles.removeDownload(file.url).freed
+                    report.keptInCloud.append(file)
+                }
             } catch is CancellationError {
                 break
-            } catch let error as DuplicateFinderError {
-                failures.append(DuplicateTrashFailure(url: file.url, message: error.localizedDescription))
             } catch {
-                failures.append(DuplicateTrashFailure(url: file.url, message: error.localizedDescription))
+                report.failures.append(DuplicateTrashFailure(url: file.url, message: error.localizedDescription))
             }
         }
         if !Task.isCancelled {
             do {
                 try Self.validateKeeper(group.keeper, expectedDigest: group.digest)
             } catch {
-                failures.append(DuplicateTrashFailure(url: group.keeper.url, message: error.localizedDescription))
+                report.failures.append(DuplicateTrashFailure(url: group.keeper.url, message: error.localizedDescription))
             }
         }
-        return DuplicateTrashReport(trashedFiles: trashed, failures: failures)
+        return report
     }
 
     private static func validateKeeper(_ file: DuplicateFile, expectedDigest: String) throws {

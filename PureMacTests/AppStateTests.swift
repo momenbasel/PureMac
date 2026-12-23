@@ -170,6 +170,73 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: moved), Data([3]))
     }
 
+    func testAppRemovalKeepsICloudFilesInICloud() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = ["local", "synced", "pending", "remote", "unknown", "joined"]
+        let urls = names.map { root.appendingPathComponent($0) }
+        for url in urls { try Data([1]).write(to: url) }
+        let trash = root.appendingPathComponent("trash")
+        let reviewed = LockedFlag()
+        let cloud = CloudFiles(storage: { url in
+            switch url.lastPathComponent {
+            case "synced", "pending": return .downloaded
+            case "remote": return .cloudOnly
+            case "unknown": return nil
+            case "joined": return reviewed.isSet ? .downloaded : .local
+            default: return .local
+            }
+        }, removeDownload: { url in
+            if url.lastPathComponent == "pending" { throw CloudFiles.Failure.notUploaded }
+            return .init(freed: 1)
+        })
+        let state = AppState(performStartupTasks: false, homeDirectory: root, appFileTrasher: { url in
+            XCTAssertEqual(url.lastPathComponent, "local")
+            try FileManager.default.moveItem(at: url, to: trash)
+            return trash
+        }, cloudFiles: cloud)
+        state.selectedApp = makeApp()
+        state.discoveredFiles = urls
+        state.reviewSelectedAppFiles(Set(urls))
+        func outcomes() -> [String: AppRemovalOutcome] {
+            Dictionary(uniqueKeysWithValues: (state.appRemovalReview?.files ?? []).map { ($0.url.lastPathComponent, $0.outcome) })
+        }
+        XCTAssertEqual(outcomes(), ["local": .ready, "synced": .removeDownload, "pending": .removeDownload,
+                                    "remote": .keptInCloud, "unknown": .blocked, "joined": .ready])
+        XCTAssertEqual(state.appRemovalReview?.pendingFiles.count, 4)
+
+        reviewed.set()
+        await state.performAppRemovalReview()
+
+        XCTAssertEqual(outcomes(), ["local": .trashed, "synced": .keptInCloud, "pending": .failed,
+                                    "remote": .keptInCloud, "unknown": .blocked, "joined": .changed])
+        XCTAssertEqual(state.appRemovalReview?.files.first { $0.url.lastPathComponent == "pending" }?.recoveryError,
+                       CloudFiles.Failure.notUploaded.errorDescription)
+        for url in urls.dropFirst() { XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), url.path) }
+        XCTAssertFalse(state.discoveredFiles.contains { ["local", "synced"].contains($0.lastPathComponent) })
+    }
+
+    func testAdministratorRemovalIsNotOfferedForAFileThatJoinedICloud() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let apps = root.appendingPathComponent("Applications")
+        try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = apps.appendingPathComponent("Fixture.app")
+        try Data([42]).write(to: file)
+        let joined = LockedFlag()
+        let state = AppState(performStartupTasks: false, homeDirectory: root, appFileTrasher: { _ in
+            joined.set()
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+        }, cloudFiles: CloudFiles(storage: { _ in joined.isSet ? .downloaded : .local }, removeDownload: { _ in .init(freed: 0) }))
+        state.selectedApp = makeApp()
+        state.discoveredFiles = [file]
+        state.reviewSelectedAppFiles([file])
+        await state.performAppRemovalReview()
+        XCTAssertEqual(state.appRemovalReview?.files.first?.outcome, .blocked)
+        XCTAssertEqual(try Data(contentsOf: file), Data([42]))
+    }
+
     func testUninstallDefaultsKeepApplicationDataAndPreferences() {
         let app = makeApp()
         let cache = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/com.fixture")
@@ -683,4 +750,11 @@ private final class StubLocations: Locations {
         super.init()
         appSearch = SearchCategory(name: "Apps", paths: paths)
     }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }

@@ -243,7 +243,9 @@ struct CategoryDetailView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(summary.count) selected · \(ByteCountFormatter.string(fromByteCount: summary.size, countStyle: .file))")
                     .font(.headline.monospacedDigit())
-                Text("Cleanup permanently removes files unless marked Move to Trash.")
+                Text(CleaningCategory.inUserFolders.contains(category)
+                     ? "Files in iCloud stay in iCloud. Other files are deleted permanently."
+                     : "Cleanup permanently removes files unless marked Move to Trash.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if summary.hidden > 0 {
@@ -357,7 +359,7 @@ private struct CleanupFileRow: View {
                 .toggleStyle(.checkbox)
                 .accessibilityLabel("Select \(item.name)")
                 .disabled(!available)
-            Image(systemName: available ? (item.isActionItem ? "terminal" : "doc") : "exclamationmark.triangle")
+            Image(systemName: icon(available: available))
                 .foregroundStyle(.secondary)
                 .frame(width: 17)
                 .accessibilityHidden(true)
@@ -380,11 +382,7 @@ private struct CleanupFileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(item.path)
-                if !available {
-                    Text("Changed since review. Scan again to review this item.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                CleanupItemNote(item: item, available: available)
             }
             Spacer(minLength: 12)
             if let date = item.lastModified {
@@ -419,6 +417,12 @@ private struct CleanupFileRow: View {
                     .disabled(appState.scanState.isActive)
             }
         }
+    }
+
+    private func icon(available: Bool) -> String {
+        if item.storage != .local { return "icloud" }
+        if !available { return "exclamationmark.triangle" }
+        return item.isActionItem ? "terminal" : "doc"
     }
 
     private func reveal() {

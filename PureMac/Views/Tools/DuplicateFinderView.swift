@@ -13,8 +13,12 @@ final class DuplicateFinderViewModel: ObservableObject {
     private let finder: DuplicateFinder
     @Published private(set) var state: ScreenState = .idle
     @Published private(set) var result: DuplicateScanResult? {
-        didSet { rebuildListRows() }
+        didSet {
+            rebuildListRows()
+            cloudFileIDs = Set((result?.groups ?? []).lazy.flatMap(\.files).filter { $0.storage != .local }.map(\.url))
+        }
     }
+    private var cloudFileIDs: Set<URL> = []
     @Published private(set) var selectedFolder: URL?
     @Published private(set) var progress = DuplicateScanProgress(
         phase: .discovering,
@@ -48,6 +52,14 @@ final class DuplicateFinderViewModel: ObservableObject {
 
     func groupCandidatesSelected(_ group: DuplicateGroup) -> Bool {
         fullySelectedGroupIDs.contains(group.id)
+    }
+
+    enum Removal { case trash, removeDownloads, both }
+
+    /// What the selection does: iCloud copies only lose their download.
+    var removal: Removal {
+        if cloudFileIDs.isDisjoint(with: selectedIDs) { return .trash }
+        return cloudFileIDs.isSuperset(of: selectedIDs) ? .removeDownloads : .both
     }
 
     func isSelected(_ url: URL) -> Bool {
@@ -221,6 +233,8 @@ final class DuplicateFinderViewModel: ObservableObject {
                 }
             }
             var movedFiles: [DuplicateFile] = []
+            var keptInCloud: [DuplicateFile] = []
+            var bytesFreedFromCloudFiles: Int64 = 0
             var failures: [String] = []
             for group in currentResult.groups {
                 if Task.isCancelled { break }
@@ -229,6 +243,8 @@ final class DuplicateFinderViewModel: ObservableObject {
                 do {
                     let report = try await finder.moveToTrash(group: group, selectedIDs: groupSelection)
                     movedFiles.append(contentsOf: report.trashedFiles)
+                    keptInCloud.append(contentsOf: report.keptInCloud)
+                    bytesFreedFromCloudFiles += report.bytesFreedFromCloudFiles
                     failures.append(contentsOf: report.failures.map { "\($0.url.lastPathComponent): \($0.message)" })
                 } catch {
                     failures.append(error.localizedDescription)
@@ -237,27 +253,37 @@ final class DuplicateFinderViewModel: ObservableObject {
             guard scanGeneration == generation,
                   selectedFolder == folder,
                   result?.folder == folder else { return }
-            applyTrashResult(movedFiles)
+            applyTrashResult(movedFiles + keptInCloud)
+            let doneTitle = movedFiles.isEmpty && !keptInCloud.isEmpty
+                ? String(localized: "Kept in iCloud only") : String(localized: "Moved to Trash")
+            let cloudDetail = keptInCloud.isEmpty ? nil : String(localized: "\(keptInCloud.count) files were kept in iCloud. Removing their copies freed \(format(bytesFreedFromCloudFiles)) on this Mac.")
             if Task.isCancelled {
+                var lines: [String] = []
                 if !movedFiles.isEmpty {
                     let count = String(localized: "\(movedFiles.count) files")
                     let size = format(movedFiles.reduce(0) { $0 + $1.size })
+                    lines.append("\(count) · \(size)")
+                }
+                if let cloudDetail { lines.append(cloudDetail) }
+                if !lines.isEmpty {
+                    lines.append(String(localized: "The operation was cancelled."))
                     actionMessage = DuplicateActionMessage(
-                        title: String(localized: "Moved to Trash"),
-                        detail: "\(count) · \(size)\n" + String(localized: "The operation was cancelled.")
+                        title: doneTitle,
+                        detail: lines.joined(separator: "\n")
                     )
                 }
                 return
             }
             if failures.isEmpty {
+                let movedDetail = movedFiles.isEmpty ? nil : String(localized: "\(movedFiles.count) files totaling \(format(movedFiles.reduce(0) { $0 + $1.size })) were moved. Every protected copy remains in place.")
                 actionMessage = DuplicateActionMessage(
-                    title: String(localized: "Moved to Trash"),
-                    detail: String(localized: "\(movedFiles.count) files totaling \(format(movedFiles.reduce(0) { $0 + $1.size })) were moved. Every protected copy remains in place.")
+                    title: doneTitle,
+                    detail: [movedDetail, cloudDetail].compactMap { $0 }.joined(separator: "\n")
                 )
             } else {
                 actionMessage = DuplicateActionMessage(
-                    title: movedFiles.isEmpty ? String(localized: "Nothing was moved") : String(localized: "Some files were not moved"),
-                    detail: failures.joined(separator: "\n")
+                    title: movedFiles.isEmpty && keptInCloud.isEmpty ? String(localized: "Nothing was moved") : String(localized: "Some files were not moved"),
+                    detail: ([cloudDetail].compactMap { $0 } + failures).joined(separator: "\n")
                 )
             }
         }
@@ -341,16 +367,25 @@ struct DuplicateFinderView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Duplicate Finder")
         .confirmationDialog(
-            "Move selected duplicates to Trash?",
+            model.removal == .trash ? "Move selected duplicates to Trash?" : "Remove selected copies from this Mac?",
             isPresented: $showsTrashConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Move to Trash", role: .destructive) {
+            Button(role: model.removal == .removeDownloads ? nil : .destructive) {
                 model.moveSelectedToTrash()
+            } label: {
+                removalLabel
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(model.selectedIDs.count) files totaling \(format(model.selectedSize)) will be moved to Trash. The protected copy in every group stays in place.")
+            switch model.removal {
+            case .trash:
+                Text("\(model.selectedIDs.count) files totaling \(format(model.selectedSize)) will be moved to Trash. The protected copy in every group stays in place.")
+            case .removeDownloads:
+                Text("Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them.")
+            case .both:
+                Text("Files in iCloud stay in iCloud, and only their copies on this Mac are removed. Other files move to Trash.")
+            }
         }
         .alert(item: $model.actionMessage) { message in
             Alert(
@@ -358,6 +393,14 @@ struct DuplicateFinderView: View {
                 message: Text(message.detail),
                 dismissButton: .default(Text("OK"))
             )
+        }
+    }
+
+    @ViewBuilder private var removalLabel: some View {
+        switch model.removal {
+        case .trash: Text("Move to Trash")
+        case .removeDownloads: Text("Remove Downloads")
+        case .both: Text("Remove Selected (\(model.selectedIDs.count))")
         }
     }
 
@@ -570,6 +613,12 @@ struct DuplicateFinderView: View {
                     .help(file.url.path)
             }
             Spacer(minLength: 4)
+            if file.storage != .local {
+                Image(systemName: "icloud")
+                    .foregroundStyle(.secondary)
+                    .help("In iCloud")
+                    .accessibilityLabel("In iCloud")
+            }
             if let modifiedAt = file.modifiedAt {
                 Text(modifiedAt, style: .date)
                     .font(.caption)
@@ -656,9 +705,15 @@ struct DuplicateFinderView: View {
                 Text(model.selectedIDs.isEmpty ? "Nothing selected" : "\(model.selectedIDs.count) selected")
                     .font(.callout.weight(.medium))
                 if !model.selectedIDs.isEmpty {
-                    Text("\(format(model.selectedSize)) will move to Trash")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Group {
+                        if model.removal == .trash {
+                            Text("\(format(model.selectedSize)) will move to Trash")
+                        } else {
+                            Text("\(format(model.selectedSize)) · Files in iCloud stay in iCloud")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
             }
             .monospacedDigit()
@@ -675,7 +730,9 @@ struct DuplicateFinderView: View {
                 if model.isMovingToTrash {
                     ProgressView().controlSize(.small)
                 } else {
-                    Label("Move to Trash", systemImage: "trash")
+                    Label { removalLabel } icon: {
+                        Image(systemName: model.removal == .removeDownloads ? "icloud" : "trash")
+                    }
                 }
             }
             .disabled(model.selectedIDs.isEmpty || model.isMovingToTrash || model.state == .scanning)

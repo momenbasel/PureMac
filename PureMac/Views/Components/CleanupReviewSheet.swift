@@ -46,13 +46,14 @@ struct CleanupReviewSheet: View {
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("cleanup.review.cancel")
-                Button(role: .destructive, action: confirm) {
-                    if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
+                Button(role: keepsEverything(operations) ? nil : .destructive, action: confirm) {
+                    if keepsEverything(operations) { Text("Remove Downloads") }
+                    else if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
                     else if operations.count == 1, operations[.trash] != nil { Text("Move to Trash") }
                     else { Text("Remove Selected (\(selection.items.count))") }
                 }
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .tint(keepsEverything(operations) ? .accentColor : .red)
                     .disabled(selection.items.isEmpty || appState.scanState.isActive)
                     .accessibilityIdentifier("cleanup.review.confirm")
             }
@@ -64,8 +65,16 @@ struct CleanupReviewSheet: View {
         .onDisappear { appState.showCleanConfirmation = false }
     }
 
+    private func keepsEverything(_ operations: [CleanupOperation: [CleanableItem]]) -> Bool {
+        operations.count == 1 && operations[.removeDownload] != nil
+    }
+
     @ViewBuilder private func explanation(for operations: [CleanupOperation: [CleanableItem]]) -> some View {
-        if operations.count == 1, operations[.delete] != nil {
+        if keepsEverything(operations) {
+            Text("Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them.")
+        } else if operations[.removeDownload] != nil {
+            Text("Items marked Keep in iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone.")
+        } else if operations.count == 1, operations[.delete] != nil {
             Text("This will permanently delete the selected files. This cannot be undone.")
         } else if operations.count == 1, operations[.trash] != nil {
             Text("You can recover these items until the Trash is emptied.")
@@ -260,6 +269,26 @@ struct CleanupReceiptView: View {
             }
         }
         .buttonStyle(.link)
+    }
+}
+
+struct CleanupItemNote: View {
+    let item: CleanableItem
+    let available: Bool
+
+    private var text: LocalizedStringKey? {
+        if item.storage == .cloudOnly { return "Only in iCloud. There is no copy on this Mac to remove." }
+        if !available { return "Changed since review. Scan again to review this item." }
+        if item.storage == .downloaded { return "In iCloud. Cleanup removes only the copy on this Mac." }
+        return nil
+    }
+
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

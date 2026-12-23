@@ -304,6 +304,7 @@ struct CleaningSettingsView: View {
     @AppStorage("settings.cleaning.skipHiddenFiles") private var skipHiddenFiles = true
     @AppStorage("settings.cleaning.largeFileThreshold") private var largeFileThresholdMB: Int = 100
     @AppStorage("settings.cleaning.oldFileMonths") private var oldFileMonths: Int = 12
+    @AppStorage("settings.cleaning.measureDiskUsage") private var measuresDiskUsage = true
 
     private static let excludedFoldersKey = "settings.cleaning.largeFileExcludedFolders"
     @State private var excludedFolders: [String] = []
@@ -326,6 +327,15 @@ struct CleaningSettingsView: View {
                     value: $oldFileMonths,
                     in: 1...60
                 )
+                Toggle(isOn: $measuresDiskUsage) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Measure actual disk usage")
+                        Text("Leaves out files kept only in iCloud, because they take no space on this Mac. Turn this off to list files by their full size.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("settings.measureDiskUsage")
             }
 
             Section("Excluded Folders") {
