@@ -28,13 +28,11 @@ public struct SessionPruneResult: Codable, Hashable, Sendable {
 enum SessionCleanerError: LocalizedError {
     case changed(String)
     case unsafe(String)
-    case command(String)
 
     var errorDescription: String? {
         switch self {
         case .changed(let id): "Session changed since review: \(id)"
         case .unsafe(let message): message
-        case .command(let message): message
         }
     }
 }
@@ -53,52 +51,37 @@ public enum SessionCleaner {
         group: SessionGroup,
         query: SessionQuery,
         trash: Bool,
-        scan: Scan,
-        codexTransport: CodexTransporting? = nil,
-        runner: CommandRunning = ProcessCommandRunner()
+        scan: Scan
     ) throws -> SessionPruneResult {
+        guard group.harness.supportsPruning else {
+            throw SessionCleanerError.unsafe("\(group.harness.displayName) cleanup is unavailable: its command cannot guarantee deletion of only the reviewed local archived sessions.")
+        }
         guard !group.sessions.isEmpty else {
             return SessionPruneResult(attempted: 0, deleted: 0, failed: [], remaining: 0)
         }
-        let fresh = try scan(group.harness, query)
-        if group.harness == .antigravity {
-            return try pruneAntigravity(group: group, fresh: fresh, query: query, runner: runner, scan: scan)
-        }
-        var transport: CodexTransporting?
-        var ownsTransport = false
-        if group.harness == .codex {
-            if let codexTransport {
-                transport = codexTransport
-            } else {
-                guard let binary = CodexAppServer.resolveBinary(homeDirectory: query.homeDirectory) else {
-                    throw CodexAppServerError.unavailable
-                }
-                transport = try CodexAppServer.connect(binary: binary)
-                ownsTransport = true
-            }
-        }
-        defer { if ownsTransport { transport?.close() } }
-
         var deleted = 0
         var failed: [SessionPruneFailure] = []
         for reviewed in group.sessions {
             do {
-                guard let current = fresh.sessions.first(where: {
-                    $0.id == reviewed.id && $0.sourcePath == reviewed.sourcePath
-                }) else { throw SessionCleanerError.changed(reviewed.id) }
-                try delete(current, reviewed: reviewed, group: group, query: query, trash: trash, transport: transport)
+                let fresh = try scan(group.harness, query)
+                let matches = fresh.sessions.filter { $0.id == reviewed.id && $0.sourcePath == reviewed.sourcePath }
+                guard fresh.sourcePath == group.sourcePath, matches.count == 1,
+                      let current = matches.first, current == reviewed, query.includes(current.modifiedAt)
+                else { throw SessionCleanerError.changed(reviewed.id) }
+                try delete(current, reviewed: reviewed, group: group, query: query, trash: trash)
                 deleted += 1
             } catch {
                 failed.append(SessionPruneFailure(sessionID: reviewed.id, error: error.localizedDescription))
             }
         }
-        let remaining = (try? scan(group.harness, query).sessions.count) ?? (group.sessions.count - deleted)
-        return SessionPruneResult(
-            attempted: group.sessions.count,
-            deleted: deleted,
-            failed: failed,
-            remaining: remaining
-        )
+        let remaining: Int
+        do {
+            remaining = try scan(group.harness, query).sessions.count
+        } catch {
+            remaining = max(0, group.sessions.count - deleted)
+            failed.append(SessionPruneFailure(sessionID: group.harness.rawValue, error: "Could not verify remaining sessions: \(error.localizedDescription)"))
+        }
+        return SessionPruneResult(attempted: group.sessions.count, deleted: deleted, failed: failed, remaining: remaining)
     }
 
     private static func delete(
@@ -106,16 +89,17 @@ public enum SessionCleaner {
         reviewed: SessionRecord,
         group: SessionGroup,
         query: SessionQuery,
-        trash: Bool,
-        transport: CodexTransporting?
+        trash: Bool
     ) throws {
         switch group.harness {
         case .claudeDesktop:
+            let index = try prepareClaudeDesktopIndex(for: current)
             try removeFiles(current, reviewed: reviewed, trash: trash)
-            try updateClaudeDesktopIndex(for: current)
+            if let (url, data) = index { try data.write(to: url, options: .atomic) }
         case .claudeCode:
+            let tombstone = try prepareClaudeTombstone(for: current, query: query)
             try removeFiles(current, reviewed: reviewed, trash: trash)
-            try writeClaudeTombstone(for: current, query: query)
+            try Data().write(to: tombstone, options: .atomic)
         case .kimi:
             try deleteKimi(current, reviewed: reviewed, query: query, trash: trash)
         case .cursor:
@@ -124,11 +108,8 @@ public enum SessionCleaner {
             try deleteGoose(current, query: query)
         case .openCode:
             try deleteOpenCode(current, query: query)
-        case .codex:
-            guard let transport else { throw CodexAppServerError.unavailable }
-            try CodexAppServer.deleteArchived(id: current.id, transport: transport)
-        case .antigravity:
-            throw SessionCleanerError.command("Antigravity cleanup is handled as one official batch")
+        case .codex, .antigravity:
+            throw SessionCleanerError.unsafe("This provider supports read-only review only")
         case .qwen, .gemini:
             try removeFiles(current, reviewed: reviewed, trash: trash)
         }
@@ -150,28 +131,36 @@ public enum SessionCleaner {
         }
     }
 
-    private static func updateClaudeDesktopIndex(for record: SessionRecord) throws {
-        guard let sessionFile = record.filePaths.first else { return }
+    private static func prepareClaudeDesktopIndex(for record: SessionRecord) throws -> (URL, Data)? {
+        guard let sessionFile = record.filePaths.first else { return nil }
         let index = (sessionFile as NSString).deletingLastPathComponent + "/archived-sessions.idx"
-        guard FileSafety.isSafe(index), let data = try? Data(contentsOf: URL(fileURLWithPath: index)),
-              let original = try? JSONSerialization.jsonObject(with: data)
-        else { return }
-        var updated = original
+        guard FileSafety.isSafe(index) else { throw SessionCleanerError.unsafe("Unsafe Claude archive index") }
+        guard FileManager.default.fileExists(atPath: index) else { return nil }
+        let data = try Data(contentsOf: URL(fileURLWithPath: index))
+        let original = try JSONSerialization.jsonObject(with: data)
+        let updated: Any
         if let values = original as? [Any] {
             updated = values.filter { ($0 as? String) != record.id }
         } else if var dictionary = original as? [String: Any], let values = dictionary["archived"] as? [Any] {
             dictionary["archived"] = values.filter { ($0 as? String) != record.id }
             updated = dictionary
+        } else {
+            throw SessionCleanerError.unsafe("Unsupported Claude archive index; no session removed")
         }
-        try JSONSerialization.data(withJSONObject: updated).write(to: URL(fileURLWithPath: index), options: .atomic)
+        return (URL(fileURLWithPath: index), try JSONSerialization.data(withJSONObject: updated))
     }
 
-    private static func writeClaudeTombstone(for record: SessionRecord, query: SessionQuery) throws {
+    private static func prepareClaudeTombstone(for record: SessionRecord, query: SessionQuery) throws -> URL {
         let digest = SHA256.hash(data: Data((record.id + ".jsonl").lowercased().utf8))
         let name = digest.map { String(format: "%02x", $0) }.joined()
         let directory = query.homeDirectory.appendingPathComponent(".claude/state/deleted-transcripts", isDirectory: true)
+        let file = directory.appendingPathComponent(name)
+        guard FileSafety.isSafe(file.path) else { throw SessionCleanerError.unsafe("Unsafe Claude tombstone path") }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data().write(to: directory.appendingPathComponent(name))
+        guard FileManager.default.isWritableFile(atPath: directory.path) else {
+            throw SessionCleanerError.unsafe("Claude tombstone directory is not writable")
+        }
+        return file
     }
 
     private static func deleteKimi(
@@ -180,58 +169,71 @@ public enum SessionCleaner {
         query: SessionQuery,
         trash: Bool
     ) throws {
+        let journal = query.homeDirectory.appendingPathComponent(".kimi-code/session_index.jsonl")
+        guard FileSafety.isSafe(journal.path) else { throw SessionCleanerError.unsafe("Unsafe Kimi deletion journal") }
+        if !FileManager.default.fileExists(atPath: journal.path) {
+            guard FileManager.default.createFile(atPath: journal.path, contents: Data(), attributes: [.posixPermissions: 0o600]) else {
+                throw SessionCleanerError.unsafe("Could not create Kimi deletion journal")
+            }
+        }
+        guard try FileManager.default.attributesOfItem(atPath: journal.path)[.type] as? FileAttributeType == .typeRegular else {
+            throw SessionCleanerError.unsafe("Kimi deletion journal is not a regular file")
+        }
+        let handle = try FileHandle(forUpdating: journal)
+        defer { try? handle.close() }
         let database = try SQLiteStore(path: current.sourcePath, readOnly: false)
         try database.transaction {
             let rows = try database.query(
                 "SELECT * FROM session_summary WHERE id = ? AND archived = 1", bindings: [.text(current.id)]
             )
             guard rows.count == 1 else { throw SessionCleanerError.changed(current.id) }
-            try writeBackup(rows: [("session_summary", rows[0])], for: current, query: query)
-            try removeFiles(current, reviewed: reviewed, trash: trash)
+            try requireMatchingDate(sqliteDate(rows[0]["updated_at"]), record: current, query: query)
+            try writeBackup(rows: [("session_summary", rows[0])], for: current, harness: .kimi, query: query)
             try database.execute(
                 "DELETE FROM session_summary WHERE id = ? AND archived = 1", bindings: [.text(current.id)]
             )
             guard database.changes == 1 else { throw SessionCleanerError.changed(current.id) }
+            try removeFiles(current, reviewed: reviewed, trash: trash)
         }
         let encodedID = String(decoding: try JSONEncoder().encode(current.id), as: UTF8.self)
-        let journal = query.homeDirectory.appendingPathComponent(".kimi-code/session_index.jsonl")
-        let handle = try FileHandle(forWritingTo: journal)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
+        let end = try handle.seekToEnd()
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            let last = try handle.read(upToCount: 1)
+            try handle.seekToEnd()
+            if last != Data([0x0A]) { try handle.write(contentsOf: Data([0x0A])) }
+        }
         try handle.write(contentsOf: Data("{\"sessionId\":\(encodedID),\"deleted\":true}\n".utf8))
     }
 
     private static func deleteCursor(_ current: SessionRecord, query: SessionQuery) throws {
         let database = try SQLiteStore(path: current.sourcePath, readOnly: false)
         try database.transaction {
-            let headers = try database.query(
-                "SELECT * FROM composerHeaders WHERE composerId = ? AND isArchived = 1", bindings: [.text(current.id)]
-            )
-            let composer = try database.query(
-                "SELECT key, value FROM cursorDiskKV WHERE key = 'composerData:' || ?", bindings: [.text(current.id)]
-            )
-            var composerArchived = false
-            if let value = composer.first?["value"]?.text,
-               let object = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any] {
-                composerArchived = object["isArchived"] as? Bool == true
-                if object["isArchived"] as? Bool == false { throw SessionCleanerError.changed(current.id) }
+            guard try SessionCatalog.cursorRecords(in: database, query: query, id: current.id) == [current] else {
+                throw SessionCleanerError.changed(current.id)
             }
-            guard headers.count == 1 || composerArchived else { throw SessionCleanerError.changed(current.id) }
-            let bubbles = try database.query(
-                "SELECT * FROM cursorDiskKV WHERE key = 'composerData:' || ? OR key LIKE 'bubbleId:' || ? || ':%'",
+            let hasHeaders = try database.tableExists("composerHeaders")
+            let hasDiskValues = try database.tableExists("cursorDiskKV")
+            let headers = hasHeaders ? try database.query(
+                "SELECT * FROM composerHeaders WHERE composerId = ? AND isArchived = 1", bindings: [.text(current.id)]
+            ) : []
+            let bubbles = hasDiskValues ? try database.query(
+                "SELECT * FROM cursorDiskKV WHERE key = 'composerData:' || ? OR instr(key, 'bubbleId:' || ? || ':') = 1",
                 bindings: [.text(current.id), .text(current.id)]
-            )
+            ) : []
             try writeBackup(
                 rows: headers.map { ("composerHeaders", $0) } + bubbles.map { ("cursorDiskKV", $0) },
-                for: current, query: query
+                for: current, harness: .cursor, query: query
             )
-            try database.execute(
-                "DELETE FROM cursorDiskKV WHERE key = 'composerData:' || ? OR key LIKE 'bubbleId:' || ? || ':%'",
-                bindings: [.text(current.id), .text(current.id)]
-            )
-            try database.execute(
-                "DELETE FROM composerHeaders WHERE composerId = ? AND isArchived = 1", bindings: [.text(current.id)]
-            )
+            if hasDiskValues {
+                try database.execute(
+                    "DELETE FROM cursorDiskKV WHERE key = 'composerData:' || ? OR instr(key, 'bubbleId:' || ? || ':') = 1",
+                    bindings: [.text(current.id), .text(current.id)]
+                )
+            }
+            if hasHeaders {
+                try database.execute("DELETE FROM composerHeaders WHERE composerId = ? AND isArchived = 1", bindings: [.text(current.id)])
+            }
         }
     }
 
@@ -242,12 +244,15 @@ public enum SessionCleaner {
                 "SELECT * FROM sessions WHERE id = ? AND archived_at IS NOT NULL", bindings: [.text(current.id)]
             )
             guard sessions.count == 1 else { throw SessionCleanerError.changed(current.id) }
+            let date = [sessions[0]["updated_at"], sessions[0]["created_at"], sessions[0]["archived_at"]]
+                .compactMap { $0 }.first { $0 != .null }
+            try requireMatchingDate(sqliteDate(date), record: current, query: query)
             var rows = sessions.map { ("sessions", $0) }
             if try database.tableExists("messages") {
                 let messages = try database.query("SELECT * FROM messages WHERE session_id = ?", bindings: [.text(current.id)])
                 rows += messages.map { ("messages", $0) }
             }
-            try writeBackup(rows: rows, for: current, query: query)
+            try writeBackup(rows: rows, for: current, harness: .goose, query: query)
             if try database.tableExists("messages") {
                 try database.execute("DELETE FROM messages WHERE session_id = ?", bindings: [.text(current.id)])
             }
@@ -261,6 +266,9 @@ public enum SessionCleaner {
     private static func deleteOpenCode(_ current: SessionRecord, query: SessionQuery) throws {
         let database = try SQLiteStore(path: current.sourcePath, readOnly: false)
         try database.transaction {
+            guard try SessionCatalog.openCodeRecords(in: database, query: query, id: current.id) == [current] else {
+                throw SessionCleanerError.changed(current.id)
+            }
             var archived = 0
             var rows: [(String, [String: SQLiteValue])] = []
             for table in ["session", "session_v2"] {
@@ -278,7 +286,7 @@ public enum SessionCleaner {
                 let children = try database.query("SELECT * FROM \(table) WHERE session_id = ?", bindings: [.text(current.id)])
                 rows += children.map { (table, $0) }
             }
-            try writeBackup(rows: rows, for: current, query: query)
+            try writeBackup(rows: rows, for: current, harness: .openCode, query: query)
             for table in ["session_message", "session_share", "session_pending", "session_inbox", "todo", "message"] {
                 guard try database.tableExists(table), try database.columns(table: table).contains("session_id") else { continue }
                 try database.execute("DELETE FROM \(table) WHERE session_id = ?", bindings: [.text(current.id)])
@@ -292,32 +300,10 @@ public enum SessionCleaner {
         }
     }
 
-    private static func pruneAntigravity(
-        group: SessionGroup,
-        fresh: SessionGroup,
-        query: SessionQuery,
-        runner: CommandRunning,
-        scan: Scan
-    ) throws -> SessionPruneResult {
-        let result = try runner.run(
-            executable: group.sourcePath,
-            arguments: ["conversations", "clean", "--older-than=\(query.olderThanDays)d", "--yes"]
-        )
-        guard result.status == 0 else {
-            let message = String(decoding: result.stderr, as: UTF8.self)
-            throw SessionCleanerError.command(message.isEmpty ? "agy conversations clean failed" : message)
-        }
-        let remaining = (try? scan(.antigravity, query).sessions.count) ?? fresh.sessions.count
-        let deleted = max(0, fresh.sessions.count - remaining)
-        let failed = remaining == 0 ? [] : [SessionPruneFailure(
-            sessionID: "antigravity", error: "\(remaining) Antigravity conversation groups remain"
-        )]
-        return SessionPruneResult(attempted: group.sessions.count, deleted: deleted, failed: failed, remaining: remaining)
-    }
-
     private static func writeBackup(
         rows: [(String, [String: SQLiteValue])],
         for record: SessionRecord,
+        harness: SessionHarness,
         query: SessionQuery
     ) throws {
         let objects: [[String: Any]] = rows.map { table, row in
@@ -334,12 +320,34 @@ public enum SessionCleaner {
                 },
             ]
         }
-        let directory = query.homeDirectory
-            .appendingPathComponent(".local/share/puremac/session-backups", isDirectory: true)
-            .appendingPathComponent(String(Int(Date().timeIntervalSince1970)), isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let manager = FileManager.default
+        let root = query.homeDirectory.appendingPathComponent(".local/share/puremac/session-backups", isDirectory: true)
+        guard FileSafety.isSafe(root.path) else { throw SessionCleanerError.unsafe("Unsafe session backup directory") }
+        try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let safeID = record.id.map { $0.isLetter || $0.isNumber ? $0 : "_" }
         let file = directory.appendingPathComponent(String(safeID) + "-" + UUID().uuidString + ".json")
-        try JSONSerialization.data(withJSONObject: objects, options: [.prettyPrinted, .sortedKeys]).write(to: file)
+        let envelope: [String: Any] = [
+            "formatVersion": 1,
+            "harness": harness.rawValue,
+            "sourcePath": record.sourcePath,
+            "sessionID": record.id,
+            "createdAt": ISO8601DateFormatter().string(from: Date()),
+            "rows": objects,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: envelope, options: [.prettyPrinted, .sortedKeys])
+        guard manager.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw SessionCleanerError.unsafe("Could not create private session backup")
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.write(contentsOf: data)
+        try handle.synchronize()
+    }
+
+    private static func requireMatchingDate(_ date: Date?, record: SessionRecord, query: SessionQuery) throws {
+        guard date == record.modifiedAt, query.includes(date) else { throw SessionCleanerError.changed(record.id) }
     }
 }

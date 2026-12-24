@@ -1,4 +1,5 @@
 import Darwin
+import CoreFoundation
 import Foundation
 
 enum FileSafety {
@@ -21,6 +22,13 @@ enum FileSafety {
         !path.isEmpty && path.hasPrefix("/") && !path.utf8.contains(0) && !hasSymlinkComponent(path)
     }
 
+    static func isDescendant(_ path: String, of root: String) -> Bool {
+        guard isSafe(path), isSafe(root) else { return false }
+        let candidate = URL(fileURLWithPath: path).standardizedFileURL.path
+        let parent = URL(fileURLWithPath: root).standardizedFileURL.path
+        return candidate.hasPrefix(parent + "/")
+    }
+
     static func isProcessAlive(_ pid: Int32) -> Bool {
         guard pid > 0 else { return false }
         if kill(pid, 0) == 0 { return true }
@@ -38,11 +46,16 @@ enum FileSafety {
             if let bytes = allocated.fileSize { return Int64(bytes) }
             return nil
         }
+        var enumerationFailed = false
         guard values.isDirectory == true,
               let enumerator = FileManager.default.enumerator(
                 at: url,
                 includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-                options: []
+                options: [],
+                errorHandler: { _, _ in
+                    enumerationFailed = true
+                    return false
+                }
               )
         else { return nil }
         var total: Int64 = 0
@@ -58,7 +71,7 @@ enum FileSafety {
             if overflow { return nil }
             total = next
         }
-        return total
+        return enumerationFailed ? nil : total
     }
 }
 
@@ -74,6 +87,7 @@ func jsonObject(at path: String) -> [String: Any]? {
 func sessionDate(_ value: Any?) -> Date? {
     switch value {
     case let number as NSNumber:
+        guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let seconds = number.doubleValue
         guard seconds.isFinite, seconds > 0 else { return nil }
         return Date(timeIntervalSince1970: seconds < 100_000_000_000 ? seconds : seconds / 1_000)

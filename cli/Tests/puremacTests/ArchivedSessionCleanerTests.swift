@@ -179,29 +179,15 @@ final class ArchivedSessionCleanerTests: XCTestCase {
         XCTAssertTrue(manager.fileExists(atPath: transcript.path))
     }
 
-    func testCodexDeleteUsesReviewedThreadID() throws {
+    func testCodexPruneIsUnavailableForBothDeleteModes() throws {
         let record = SessionRecord(
             id: "codex-reviewed", title: "Reviewed", modifiedAt: now.addingTimeInterval(-5 * 86_400),
             sourcePath: home.appendingPathComponent(".codex").path
         )
         let group = SessionGroup(harness: .codex, sourcePath: record.sourcePath, sessions: [record])
-        let transport = DeleteCodexTransport()
-        var scans = 0
-
-        let result = try SessionCleaner.prune(
-            group: group, query: query, trash: false,
-            scan: { _, _ in
-                scans += 1
-                return SessionGroup(
-                    harness: .codex, sourcePath: group.sourcePath,
-                    sessions: scans == 1 ? [record] : []
-                )
-            },
-            codexTransport: transport
-        )
-
-        XCTAssertEqual(transport.deletedIDs, ["codex-reviewed"])
-        XCTAssertEqual(result.deleted, 1)
+        for trash in [false, true] {
+            XCTAssertThrowsError(try SessionCleaner.prune(group: group, query: query, trash: trash))
+        }
     }
 
     private var query: SessionQuery {
@@ -254,19 +240,4 @@ final class ArchivedSessionCleanerTests: XCTestCase {
     private func quote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "''") + "'"
     }
-}
-
-private final class DeleteCodexTransport: CodexTransporting {
-    private(set) var deletedIDs: [String] = []
-
-    func request(method: String, parameters: [String: Any]) throws -> [String: Any] {
-        if method == "thread/delete", let id = parameters["threadId"] as? String {
-            deletedIDs.append(id)
-            return [:]
-        }
-        return ["result": [:]]
-    }
-
-    func notify(method: String, parameters: [String: Any]) throws {}
-    func close() {}
 }

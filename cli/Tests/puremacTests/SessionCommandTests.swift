@@ -74,4 +74,58 @@ final class SessionCommandTests: XCTestCase {
         XCTAssertEqual(SessionCommandPolicy.exitCode(for: [success]), .success)
         XCTAssertEqual(SessionCommandPolicy.exitCode(for: [success, failure]), .failure)
     }
+
+    func testJSONWithForceUsesRealReadOnlyCommandPath() throws {
+        try withSessionFixture { home, file, now in
+            let command = try Sessions.parse(["--json", "--force"])
+            try command.run(homeDirectory: home, now: now)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testDryRunWithForceUsesRealReadOnlyCommandPath() throws {
+        try withSessionFixture { home, file, now in
+            let command = try Sessions.parse(["--dry-run", "--force"])
+            try command.run(homeDirectory: home, now: now)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testFailedScanAbortsForcedCleanupBeforeRemovingReadableSessions() throws {
+        try withSessionFixture { home, file, now in
+            try addCorruptStore(home: home)
+            let command = try Sessions.parse(["--force"])
+            XCTAssertThrowsError(try command.run(homeDirectory: home, now: now))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testIncompleteJSONReportReturnsFailureWithoutDeleting() throws {
+        try withSessionFixture { home, file, now in
+            try addCorruptStore(home: home)
+            let command = try Sessions.parse(["--json", "--force"])
+            XCTAssertThrowsError(try command.run(homeDirectory: home, now: now))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    private func withSessionFixture(_ body: (URL, URL, Date) throws -> Void) throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("puremac-cli-session-\(UUID().uuidString)")
+        let file = home.appendingPathComponent("Library/Application Support/Claude/claude-code-sessions/account/org/local_old.json")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let data = try JSONSerialization.data(withJSONObject: [
+            "sessionId": "local_old", "isArchived": true,
+            "lastActivityAt": now.addingTimeInterval(-5 * 86_400).timeIntervalSince1970,
+        ])
+        try data.write(to: file)
+        try body(home, file, now)
+    }
+
+    private func addCorruptStore(home: URL) throws {
+        let file = home.appendingPathComponent(".kimi-code/database/session-index-v5.sqlite")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a SQLite database".utf8).write(to: file)
+    }
 }

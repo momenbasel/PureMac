@@ -31,6 +31,10 @@ public enum SessionHarness: String, CaseIterable, Codable, Sendable {
         [.antigravity, .qwen, .gemini].contains(self)
     }
 
+    public var supportsPruning: Bool {
+        self != .codex && self != .antigravity
+    }
+
     public static var archivedByDefault: [Self] {
         allCases.filter { !$0.requiresUnarchivedOptIn }
     }
@@ -55,9 +59,19 @@ public struct SessionQuery: Sendable {
     }
 
     func includes(_ date: Date?) -> Bool {
-        guard let date else { return false }
+        guard (0...3650).contains(olderThanDays), let date else { return false }
         return now.timeIntervalSince(date) > Double(olderThanDays) * 86_400
     }
+}
+
+public struct SessionScanFailure: Codable, Hashable, Sendable {
+    public let harness: SessionHarness
+    public let error: String
+}
+
+public struct SessionScanReport: Sendable {
+    public let groups: [SessionGroup]
+    public let failures: [SessionScanFailure]
 }
 
 public struct SessionRecord: Identifiable, Codable, Hashable, Sendable {

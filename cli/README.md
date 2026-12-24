@@ -108,9 +108,9 @@ Without `--force`, a noninteractive cleanup does not delete anything.
 
 ## AI session cleanup
 
-`puremac sessions` lists local chat sessions older than two days. By default it includes only records with an explicit archive marker: Claude Desktop, Claude Code, Codex local, Kimi Code, Cursor, Goose, and OpenCode. Codex is read and deleted through its local `app-server` protocol rather than by removing rollout files or editing its databases.
+`puremac sessions` reviews supported local chat records older than two days. The default providers are Claude Desktop, Claude Code, Kimi Code, Cursor, Goose, and OpenCode. A record must have the explicit archive marker understood by its reader and a valid, old activity timestamp. Unknown layouts and individual malformed or unreadable records are skipped; this is not a complete account-wide inventory.
 
-Qwen, Gemini, and Antigravity do not expose the same archive marker. Include their age-matched sessions only with an explicit opt-in:
+Qwen and Gemini do not expose the same archive marker. Their age-matched local chats require `--include-unarchived`. That flag also enables an Antigravity dry-run preview, but Antigravity cleanup is unavailable because its age-wide command cannot be restricted to the exact reviewed records. Codex is excluded from automatic scans and cleanup: its provider deletion API can affect descendant threads and synchronized state, so it does not meet this command's local archived-record boundary.
 
 ```bash
 puremac sessions --dry-run
@@ -119,9 +119,15 @@ puremac sessions --older-than 30 --include-unarchived --dry-run
 puremac sessions --force
 ```
 
-Interactive review starts with every harness unselected. The final confirmation is separate, and cleanup is permanent. Without `--force`, a noninteractive invocation does not delete. Every selected session is scanned again immediately before removal; active, recently changed, malformed, live-PID, and symlinked records are skipped. Harness roots and database files are never deletion targets. SQL cleanup uses archived predicates and transactions, with row backups under `~/.local/share/puremac/session-backups/`.
+Interactive review starts with every supported harness unselected, followed by a separate confirmation. Cleanup is permanent. Without `--force`, a noninteractive invocation does not delete. `--dry-run` and `--json` remain read-only even with `--force`. Antigravity preview rows cannot be selected; a forced cleanup aborts if the preview contains such rows.
 
-The command covers local storage only. It does not sign in or delete cloud chats.
+Missing providers are normal. Database or provider-command scan errors are reported instead of becoming an empty success; JSON includes `failures` and `readOnlyHarnesses`, and incomplete reports return a nonzero exit status. A cleanup invocation aborts before deletion when the initial scan reports an error. Individual record parsing and directory enumeration can still skip unavailable entries.
+
+Close the relevant AI applications before cleanup. Each selected session is rescanned before its own removal, and changed review records are rejected. SQL cleanup rechecks archive and activity metadata inside a write transaction; conflicting Cursor/OpenCode representations are excluded. Supported Claude/Qwen PID markers and detected symlinks are also checked. These are conservative checks, not an atomic lock across another application's files and processes.
+
+Harness roots and database files stay in place. SQL row backups are written before mutation under `~/.local/share/puremac/session-backups/`, in private directories (0700) and files (0600). Each JSON backup records its format version, provider, source database, session ID, and rows. Backups can contain private conversation data; there is no automated restore command. They cover SQL rows, not deleted transcript files. Database record deletion does not guarantee that SQLite or APFS releases physical disk space; reported sizes are file estimates, and database-only recovery is unknown.
+
+Filesystem removal, database commit, and metadata/journal updates are not one transaction. An I/O failure can leave partial cleanup; SQL rollback cannot restore removed transcript files. Errors return a nonzero exit status. The command does not sign in or issue a cloud-chat deletion request.
 
 ## What gets scanned
 
