@@ -80,6 +80,34 @@ final class ArchivedSessionCleanerTests: XCTestCase {
         XCTAssertTrue(journalText.contains(#"{"sessionId":"kimi-old","deleted":true}"#))
     }
 
+    func testKimiBackupFailureLeavesSessionAndDatabaseUntouched() throws {
+        let database = home.appendingPathComponent(".kimi-code/database/session-index-v5.sqlite")
+        try execute(
+            """
+            CREATE TABLE session_summary (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER);
+            INSERT INTO session_summary VALUES ('kimi-old', 'Old', \(oldMilliseconds), 1);
+            """,
+            on: database
+        )
+        let session = home.appendingPathComponent(".kimi-code/sessions/work/old", isDirectory: true)
+        let transcript = session.appendingPathComponent("session.json")
+        try write("data", to: transcript)
+        try write(
+            #"{"sessionId":"kimi-old","sessionDir":"\#(session.path)"}"# + "\n",
+            to: home.appendingPathComponent(".kimi-code/session_index.jsonl")
+        )
+        let blockedBackupRoot = home.appendingPathComponent(".local/share/puremac/session-backups")
+        try write("not a directory", to: blockedBackupRoot)
+        let group = try SessionCatalog.scan(.kimi, query: query)
+
+        let result = try SessionCleaner.prune(group: group, query: query, trash: false)
+
+        XCTAssertEqual(result.deleted, 0)
+        XCTAssertEqual(result.failed.count, 1)
+        XCTAssertTrue(manager.fileExists(atPath: transcript.path))
+        XCTAssertEqual(try scalar("SELECT COUNT(*) FROM session_summary WHERE id = 'kimi-old'", on: database), 1)
+    }
+
     func testGooseArchivedPredicateRollsBackWhenRowBecameActive() throws {
         let database = home.appendingPathComponent(".local/share/goose/sessions/sessions.db")
         try execute(

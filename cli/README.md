@@ -76,6 +76,7 @@ puremac analyze ~/Projects --json
 | `puremac clean dev` | Review package-manager and build-tool caches |
 | `puremac clean junk` | Review user logs and generated Xcode files |
 | `puremac clean ai` | Review AI-tool caches and logs |
+| `puremac sessions` | Review archived local AI chat sessions by harness |
 | `puremac clean trash` | Review user and mounted-volume Trash |
 | `puremac purge [path]` | Find generated artifacts inside project folders; `--worktrees` adds git worktrees |
 | `puremac analyze [path]` | Browse disk usage without modifying files |
@@ -104,6 +105,23 @@ puremac purge ~/Projects --older-than 30 --force
 ```
 
 Without `--force`, a noninteractive cleanup does not delete anything.
+
+## AI session cleanup
+
+`puremac sessions` lists local chat sessions older than two days. By default it includes only records with an explicit archive marker: Claude Desktop, Claude Code, Codex local, Kimi Code, Cursor, Goose, and OpenCode. Codex is read and deleted through its local `app-server` protocol rather than by removing rollout files or editing its databases.
+
+Qwen, Gemini, and Antigravity do not expose the same archive marker. Include their age-matched sessions only with an explicit opt-in:
+
+```bash
+puremac sessions --dry-run
+puremac sessions --older-than 30 --json
+puremac sessions --older-than 30 --include-unarchived --dry-run
+puremac sessions --force
+```
+
+Interactive review starts with every harness unselected. The final confirmation is separate, and cleanup is permanent. Without `--force`, a noninteractive invocation does not delete. Every selected session is scanned again immediately before removal; active, recently changed, malformed, live-PID, and symlinked records are skipped. Harness roots and database files are never deletion targets. SQL cleanup uses archived predicates and transactions, with row backups under `~/.local/share/puremac/session-backups/`.
+
+The command covers local storage only. It does not sign in or delete cloud chats.
 
 ## What gets scanned
 

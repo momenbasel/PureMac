@@ -180,7 +180,6 @@ public enum SessionCleaner {
         query: SessionQuery,
         trash: Bool
     ) throws {
-        try removeFiles(current, reviewed: reviewed, trash: trash)
         let database = try SQLiteStore(path: current.sourcePath, readOnly: false)
         try database.transaction {
             let rows = try database.query(
@@ -188,6 +187,7 @@ public enum SessionCleaner {
             )
             guard rows.count == 1 else { throw SessionCleanerError.changed(current.id) }
             try writeBackup(rows: [("session_summary", rows[0])], for: current, query: query)
+            try removeFiles(current, reviewed: reviewed, trash: trash)
             try database.execute(
                 "DELETE FROM session_summary WHERE id = ? AND archived = 1", bindings: [.text(current.id)]
             )

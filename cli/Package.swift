@@ -19,6 +19,7 @@ let package = Package(
             name: "puremac",
             dependencies: [
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                "ArchivedSessions",
             ],
             path: "Sources/puremac"
         ),
