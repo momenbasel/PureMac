@@ -319,6 +319,35 @@ final class NodeCachePathTests: XCTestCase {
         XCTAssertEqual(items, [])
     }
 
+    func testScanNeverRunsAProgramNamedByARepository() async throws {
+        let home = try makeHome()
+        let marker = "\(home)/program-ran"
+        let fetching = "\(home)/code/fetching"
+        try makeRepo(fetching, ignoring: [])
+        try FileManager.default.removeItem(atPath: "\(fetching)/.gitignore")
+        // Git needs the missing .gitignore object, and the remote is a command.
+        try git(fetching, "update-index", "--add", "--cacheinfo",
+                "100644,1111111111111111111111111111111111111111,.gitignore")
+        try git(fetching, "update-index", "--skip-worktree", ".gitignore")
+        for (key, value) in [
+            ("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"), ("remote.origin.url", "ext::sh -c touch% \(marker)"),
+            ("protocol.ext.allow", "always"),
+        ] { try git(fetching, "config", key, value) }
+        let monitored = "\(home)/code/monitored"
+        try makeRepo(monitored, ignoring: ["build"])
+        try git(monitored, "config", "core.fsmonitor", "touch \(marker); false")
+        for project in [fetching, monitored] {
+            try makeFolder("\(project)/build")
+            try touch("\(project)/package.json")
+        }
+
+        let items = await projectBuilds(home)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker))
+        XCTAssertEqual(items.map(\.path), ["\(monitored)/build"])
+    }
+
     func testFirstRuleWinsAndEachFolderGivesOneRow() async throws {
         let home = try makeHome()
         let app = "\(home)/code/app"

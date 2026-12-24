@@ -101,11 +101,16 @@ enum ProjectArtifacts {
     /// with `*` ignored, its answer says nothing about this folder.
     private static func isIgnoredByGit(_ folder: String, in project: String) -> Bool {
         guard let git = gitPaths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return false }
-        // A repository's own config could name an fsmonitor program for git to run.
+        // A scanned repository is untrusted, and its config can name programs for
+        // git to run: an fsmonitor, or a remote that git asks for a missing
+        // object. Git before 2.44 ignores GIT_NO_LAZY_FETCH, so no transport is
+        // allowed either.
         func ignores(_ path: String) -> Bool {
-            SimulatorRuntimeSupport.runStatus(
-                git, ["-c", "core.fsmonitor=false", "-C", project, "check-ignore", "-q", "--", path]
-            ) == 0
+            SimulatorRuntimeSupport.runStatus("/usr/bin/env", [
+                "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none",
+                git, "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit",
+                "-C", project, "check-ignore", "-q", "--", path,
+            ]) == 0
         }
         return ignores(folder) && !ignores(".")
     }
