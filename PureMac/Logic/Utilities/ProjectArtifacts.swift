@@ -103,11 +103,11 @@ enum ProjectArtifacts {
         guard let git = gitPaths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return false }
         // A scanned repository is untrusted, and its config can name programs for
         // git to run: an fsmonitor, or a remote that git asks for a missing
-        // object. Git before 2.44 ignores GIT_NO_LAZY_FETCH, so no transport is
-        // allowed either.
+        // object. Git before 2.44 ignores GIT_NO_LAZY_FETCH, so the only transport
+        // allowed is a random name. The config could define a fixed one.
         func ignores(_ path: String) -> Bool {
             SimulatorRuntimeSupport.runStatus("/usr/bin/env", [
-                "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none",
+                "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=\(UUID().uuidString)",
                 git, "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit",
                 "-C", project, "check-ignore", "-q", "--", path,
             ]) == 0
