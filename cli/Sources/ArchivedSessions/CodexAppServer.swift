@@ -67,9 +67,9 @@ enum CodexAppServer {
         ]))
         try transport.notify(method: "initialized", parameters: [:])
         do {
-            _ = try response(try transport.request(method: "thread/delete", parameters: ["threadId": id]))
+            try deletionResponse(try transport.request(method: "thread/delete", parameters: ["threadId": id]))
         } catch CodexAppServerError.server(let message) where message.localizedCaseInsensitiveContains("rollout") {
-            _ = try response(try transport.request(method: "thread/delete", parameters: [
+            try deletionResponse(try transport.request(method: "thread/delete", parameters: [
                 "threadId": id, "missingRolloutRecovery": true,
             ]))
         }
@@ -99,6 +99,12 @@ enum CodexAppServer {
             if manager.isExecutableFile(atPath: path) { return path }
         }
         return nil
+    }
+
+    private static func deletionResponse(_ message: [String: Any]) throws {
+        if let error = message["error"] as? [String: Any] {
+            throw CodexAppServerError.server(error["message"] as? String ?? "Codex app-server error")
+        }
     }
 
     private static func response(_ message: [String: Any]) throws -> [String: Any] {

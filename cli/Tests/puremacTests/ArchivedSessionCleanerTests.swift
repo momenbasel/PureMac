@@ -260,7 +260,10 @@ private final class DeleteCodexTransport: CodexTransporting {
     private(set) var deletedIDs: [String] = []
 
     func request(method: String, parameters: [String: Any]) throws -> [String: Any] {
-        if method == "thread/delete", let id = parameters["threadId"] as? String { deletedIDs.append(id) }
+        if method == "thread/delete", let id = parameters["threadId"] as? String {
+            deletedIDs.append(id)
+            return [:]
+        }
         return ["result": [:]]
     }
 
