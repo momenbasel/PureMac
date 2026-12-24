@@ -111,7 +111,7 @@ final class NodeCachePathTests: XCTestCase {
         )
     }
 
-    // MARK: - Project artifacts (Rust targets, node_modules)
+    // MARK: - Project artifacts (Rust targets, node_modules, .next)
 
     private func makeHome() throws -> String {
         let url = FileManager.default.temporaryDirectory
@@ -181,6 +181,125 @@ final class NodeCachePathTests: XCTestCase {
         )
         XCTAssertFalse(ScanEngine.isNodeModulesDirectory(project, home: home))
         XCTAssertFalse(ScanEngine.isNodeModulesDirectory("\(home)/node_modules", home: home))
+    }
+
+    private func write(_ path: String, bytes: Int = 64 * 1024) throws {
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x61, count: bytes)))
+    }
+
+    private func setDate(_ date: Date, _ path: String) throws {
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
+    }
+
+    func testNextBuildRequiresPackageJsonAndProjectPlacement() throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        try makeDir("\(project)/.next")
+        XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(project)/.next", home: home))
+        try touch("\(project)/package.json")
+        XCTAssertTrue(ScanEngine.isNextBuildDirectory("\(project)/.next", home: home))
+
+        for rejected in [home, "\(home)/Library/app", "\(home)/.hidden/app", "\(project)/node_modules/dep"] {
+            try makeDir("\(rejected)/.next")
+            try touch("\(rejected)/package.json")
+            XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(rejected)/.next", home: home), rejected)
+        }
+
+        let linked = "\(home)/code/linked"
+        try makeDir(linked)
+        try touch("\(linked)/package.json")
+        try FileManager.default.createSymbolicLink(atPath: "\(linked)/.next", withDestinationPath: "\(project)/.next")
+        XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(linked)/.next", home: home))
+    }
+
+    func testScanListsNextBuildsApartFromNodeModules() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        let app = "\(home)/code/mono/apps/web"
+        try makeDir("\(project)/.next/server")
+        try makeDir("\(project)/node_modules/dep")
+        try makeDir("\(app)/.next")
+        try touch("\(project)/package.json")
+        try touch("\(app)/package.json")
+        try write("\(project)/.next/server/page.js", bytes: 128 * 1024)
+        try write("\(project)/node_modules/dep/index.js")
+        try write("\(app)/.next/build.js")
+
+        let engine = ScanEngine(homeDirectory: URL(fileURLWithPath: home))
+        let next = await engine.scanCategory(.nextBuilds)
+        let node = await engine.scanCategory(.nodeModules)
+
+        XCTAssertEqual(next.items.map(\.path), ["\(project)/.next", "\(app)/.next"])
+        XCTAssertEqual(node.items.map(\.path), ["\(project)/node_modules"])
+        XCTAssertTrue((next.items + node.items).allSatisfy { !$0.isSelected && $0.selectOnlyByHand })
+    }
+
+    func testNextBuildIsDatedByItsNewestBuildFile() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        let next = "\(project)/.next"
+        try makeDir("\(next)/dev")
+        try touch("\(project)/package.json")
+        try write("\(next)/BUILD_ID")
+        try write("\(next)/dev/trace")
+        try write("\(next)/.DS_Store")
+        let old = Date(timeIntervalSince1970: 1_600_000_000)
+        let lastRun = Date(timeIntervalSince1970: 1_700_000_000)
+        try setDate(old, "\(next)/BUILD_ID")
+        try setDate(lastRun, "\(next)/dev/trace")
+        try setDate(Date(timeIntervalSince1970: 1_800_000_000), "\(next)/.DS_Store")
+        try setDate(old, "\(next)/dev")
+        try setDate(old, next)
+
+        let result = await ScanEngine(homeDirectory: URL(fileURLWithPath: home)).scanCategory(.nextBuilds)
+
+        XCTAssertEqual(result.items.first?.lastModified, lastRun)
+    }
+
+    func testCleaningRemovesOnlyTheNextBuild() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        try makeDir("\(project)/.next/cache")
+        try makeDir("\(project)/node_modules/dep")
+        try touch("\(project)/package.json")
+        try touch("\(project)/page.tsx")
+        let item = CleanableItem(
+            name: "~/code/web",
+            path: "\(project)/.next",
+            size: 10,
+            category: .nextBuilds,
+            isSelected: true,
+            lastModified: nil
+        )
+
+        let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home))
+            .cleanItems([item]) { _ in }
+
+        XCTAssertEqual(result.itemsCleaned, 1, "\(result.errors)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(project)/.next"))
+        for kept in ["package.json", "page.tsx", "node_modules/dep"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: "\(project)/\(kept)"), kept)
+        }
+    }
+
+    func testCleaningRefusesNextBuildWithoutPackageJson() async throws {
+        let home = try makeHome()
+        let folder = "\(home)/Documents/keep/.next"
+        try makeDir(folder)
+        let item = CleanableItem(
+            name: "keep",
+            path: folder,
+            size: 10,
+            category: .nextBuilds,
+            isSelected: true,
+            lastModified: nil
+        )
+
+        let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home))
+            .cleanItems([item]) { _ in }
+
+        XCTAssertEqual(result.itemsCleaned, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder))
     }
 
     func testProjectDisplayNameIsRelativeToHome() {

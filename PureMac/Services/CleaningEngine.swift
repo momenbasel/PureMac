@@ -354,10 +354,10 @@ actor CleaningEngine {
                     (nsError.code == Int(EACCES) || nsError.code == Int(EPERM)))
             if isPermissionDenied {
                 result.permissionDenied.insert(item.id)
-                if item.category == .nodeModules {
+                if item.category == .nodeModules || item.category == .nextBuilds {
                     // Project folders belong to the user; a root rm -rf
                     // inside a source tree is never worth an auth prompt.
-                    let detail = "node_modules cleanup requires access as the current user: \(item.path)"
+                    let detail = "Project folder cleanup requires access as the current user: \(item.path)"
                     result.errors.append(detail)
                     Logger.shared.log(detail, level: .warning)
                     return result
@@ -448,7 +448,7 @@ actor CleaningEngine {
                 result.errors.append("Administrator cleanup is unavailable for AI app data: \(item.name)")
                 return nil
             }
-            guard item.category != .nodeModules, item.category != .rustTargets else {
+            guard item.category != .nodeModules, item.category != .nextBuilds, item.category != .rustTargets else {
                 result.errors.append("Administrator cleanup is unavailable for project folders: \(item.name)")
                 return nil
             }
@@ -1052,6 +1052,10 @@ actor CleaningEngine {
         if item.category == .nodeModules {
             return item.path == resolvedPath
                 && ScanEngine.isNodeModulesDirectory(resolvedPath, home: homeDirectory.path)
+        }
+        if item.category == .nextBuilds {
+            return item.path == resolvedPath
+                && ScanEngine.isNextBuildDirectory(resolvedPath, home: homeDirectory.path)
         }
         if item.category == .rustTargets {
             // Rust targets are cleaned by cargo, never by the delete paths.

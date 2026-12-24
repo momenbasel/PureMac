@@ -96,6 +96,8 @@ actor ScanEngine {
             return scanRustTargets()
         case .nodeModules:
             return scanNodeModules()
+        case .nextBuilds:
+            return scanNextBuilds()
         case .universalBinaries:
             return scanUniversalBinaries()
         case .languageFiles:
@@ -971,6 +973,14 @@ actor ScanEngine {
         return CategoryResult(category: .nodeModules, items: items, totalSize: totalSize)
     }
 
+    /// `.next` folders that sit next to a `package.json`. Opt-in like
+    /// node_modules.
+    private func scanNextBuilds() -> CategoryResult {
+        let items = projectArtifactItems(for: .nextBuilds)
+        let totalSize = items.reduce(0) { $0 + $1.size }
+        return CategoryResult(category: .nextBuilds, items: items, totalSize: totalSize)
+    }
+
     /// Top-level home folders that never hold source projects. ~/Library is
     /// the big one: app containers and caches there are other categories'
     /// business, and iCloud Drive lives under it.
@@ -1010,12 +1020,23 @@ actor ScanEngine {
             errorHandler: { _, _ in true }
         ) else { return [:] }
 
-        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: []]
+        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: [], .nextBuilds: []]
         for case let url as URL in enumerator {
             if Task.isCancelled { return nil }
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isDirectory == true, values.isSymbolicLink != true else { continue }
+                  values.isSymbolicLink != true else { continue }
             let name = url.lastPathComponent
+            // .next is hidden, so the walk never yields it; its sibling
+            // package.json is what leads there.
+            if name == "package.json" {
+                let next = ([home] + url.pathComponents.suffix(enumerator.level).dropLast() + [".next"])
+                    .joined(separator: "/")
+                if Self.isNextBuildDirectory(next, home: home),
+                   let item = projectArtifactItem(at: next, category: .nextBuilds) {
+                    found[.nextBuilds, default: []].append(item)
+                }
+            }
+            guard values.isDirectory == true else { continue }
             if enumerator.level == 1, Self.projectSearchExcludedTopLevel.contains(name) {
                 enumerator.skipDescendants()
                 continue
@@ -1038,21 +1059,34 @@ actor ScanEngine {
                 continue
             }
             enumerator.skipDescendants()
-            guard let category else { continue }
-            // Hidden entries matter here: pnpm keeps the whole payload in
-            // node_modules/.pnpm and cargo writes .fingerprint dirs.
-            let size = directorySize(path: path, includeHidden: true)
-            guard size > 1024 else { continue }
-            found[category, default: []].append(CleanableItem(
-                name: Self.projectDisplayName(forArtifactAt: path, home: home),
-                path: path,
-                size: size,
-                category: category,
-                isSelected: false,
-                lastModified: fileModDate(path: path)
-            ))
+            guard let category, let item = projectArtifactItem(at: path, category: category) else { continue }
+            found[category, default: []].append(item)
         }
         return found.mapValues { items in items.sorted { $0.size > $1.size } }
+    }
+
+    private func projectArtifactItem(at path: String, category: CleaningCategory) -> CleanableItem? {
+        // The .next folder's own date misses deeper writes and moves when
+        // Finder writes a .DS_Store, so date it by its newest file.
+        let datesByContents = category == .nextBuilds
+        var newestFile: Date?
+        // Hidden entries matter here: pnpm keeps the whole payload in
+        // node_modules/.pnpm and cargo writes .fingerprint dirs.
+        let size = directorySize(path: path, includeHidden: true) { url in
+            guard datesByContents, url.lastPathComponent != ".DS_Store",
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  values.isRegularFile == true, let date = values.contentModificationDate else { return }
+            newestFile = max(date, newestFile ?? date)
+        }
+        guard size > 1024 else { return nil }
+        return CleanableItem(
+            name: Self.projectDisplayName(forArtifactAt: path, home: home),
+            path: path,
+            size: size,
+            category: category,
+            isSelected: false,
+            lastModified: newestFile ?? fileModDate(path: path)
+        )
     }
 
     /// "~/code/app" for /Users/me/code/app/node_modules, so two projects that
@@ -1081,7 +1115,17 @@ actor ScanEngine {
     /// inside the home folder but outside ~/Library, and not nested inside
     /// another `node_modules`.
     nonisolated static func isNodeModulesDirectory(_ path: String, home: String) -> Bool {
-        guard isProjectArtifactPath(path, named: "node_modules", home: home) else { return false }
+        isPackageArtifactDirectory(path, named: "node_modules", home: home)
+    }
+
+    /// The same placement rules as `isNodeModulesDirectory`, for a Next.js
+    /// `.next` folder.
+    nonisolated static func isNextBuildDirectory(_ path: String, home: String) -> Bool {
+        isPackageArtifactDirectory(path, named: ".next", home: home)
+    }
+
+    nonisolated private static func isPackageArtifactDirectory(_ path: String, named name: String, home: String) -> Bool {
+        guard isProjectArtifactPath(path, named: name, home: home) else { return false }
         let project = (path as NSString).deletingLastPathComponent
         guard !project.split(separator: "/").contains("node_modules") else { return false }
         return isRegularFile(project + "/package.json")
@@ -1346,9 +1390,14 @@ actor ScanEngine {
         (path as NSString).standardizingPath
     }
 
-    private func directorySize(path: String, includeHidden: Bool = false) -> Int64 {
+    private func directorySize(
+        path: String,
+        includeHidden: Bool = false,
+        onEntry: (URL) -> Void = { _ in }
+    ) -> Int64 {
         FileSizeCalculator.directorySize(of: URL(fileURLWithPath: path), includeHidden: includeHidden) {
             report($0.path)
+            onEntry($0)
         }
     }
 

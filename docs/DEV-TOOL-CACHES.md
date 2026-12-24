@@ -36,7 +36,7 @@
 | Maven | `.m2/repository` | unlink | **not selected** | Can hold artifacts installed locally with `mvn install` that cannot be downloaded again. |
 | NuGet | `.nuget/packages`, `.local/share/NuGet/http-cache` | unlink | **not selected** | Can hold locally built packages. |
 
-Not in this category: `node_modules` and Rust `target/` (project artifacts), Homebrew ("Brew Cache"), npm, Yarn and pnpm ("Node Cache"), Docker, Xcode, Hugging Face (`.cache/huggingface`), Ollama, `~/.claude`.
+Not in this category: `node_modules`, Rust `target/` and Next.js `.next` (project artifacts), Homebrew ("Brew Cache"), npm, Yarn and pnpm ("Node Cache"), Docker, Xcode, Hugging Face (`.cache/huggingface`), Ollama, `~/.claude`.
 
 Row names are localization keys (`DevToolCaches.Root.nameKey`). Several rows can share a name when a tool has two locations (uv, pip, Poetry, Deno, Playwright, node-gyp, NuGet).
 

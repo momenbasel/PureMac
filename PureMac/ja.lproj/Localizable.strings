@@ -1069,6 +1069,8 @@
 "Node Modules" = "Node モジュール";
 "Rust project target folders, cleaned with cargo clean" = "Rust プロジェクトの target フォルダ（cargo clean で削除）";
 "node_modules folders in your projects" = "プロジェクト内の node_modules フォルダ";
+"Next.js Builds" = "Next.js ビルド";
+".next build and cache folders in your projects" = "プロジェクト内の .next ビルドおよびキャッシュフォルダ";
 "Select All Copies" = "すべてのコピーを選択";
 "Dev Tool Caches" = "開発ツールのキャッシュ";
 "Package, build, and download caches of developer tools" = "開発ツールのパッケージ、ビルド、ダウンロードキャッシュ";

@@ -1069,6 +1069,8 @@
 "Node Modules" = "Node 模組";
 "Rust project target folders, cleaned with cargo clean" = "Rust 專案的 target 資料夾，使用 cargo clean 清理";
 "node_modules folders in your projects" = "專案中的 node_modules 資料夾";
+"Next.js Builds" = "Next.js 建置";
+".next build and cache folders in your projects" = "專案中的 .next 建置與快取資料夾";
 "Select All Copies" = "選取所有副本";
 "Dev Tool Caches" = "開發工具快取";
 "Package, build, and download caches of developer tools" = "開發工具的套件、建置與下載快取";

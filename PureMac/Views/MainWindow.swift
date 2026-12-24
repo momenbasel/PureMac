@@ -59,7 +59,8 @@ struct MainWindow: View {
         .devToolCaches,
         .dockerCache,
         .rustTargets,
-        .nodeModules
+        .nodeModules,
+        .nextBuilds
     ].filter(CleaningCategory.scannable.contains)
 
     var body: some View {
