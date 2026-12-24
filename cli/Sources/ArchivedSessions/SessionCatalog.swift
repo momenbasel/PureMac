@@ -33,8 +33,19 @@ public enum SessionCatalog {
             sessions = try scanGoose(query: query)
         case .openCode:
             sessions = try scanOpenCode(query: query)
-        default:
-            sessions = []
+        case .codex:
+            guard let binary = CodexAppServer.resolveBinary(homeDirectory: query.homeDirectory) else {
+                throw CodexAppServerError.unavailable
+            }
+            let transport = try CodexAppServer.connect(binary: binary)
+            defer { transport.close() }
+            sessions = try CodexAppServer.listArchived(transport: transport, query: query)
+        case .antigravity:
+            return try scanAntigravity(query: query, runner: ProcessCommandRunner())
+        case .qwen:
+            sessions = scanQwen(query: query)
+        case .gemini:
+            sessions = scanGemini(query: query)
         }
         return SessionGroup(
             harness: harness,
@@ -302,6 +313,130 @@ public enum SessionCatalog {
             }
         }
         return Array(found.values)
+    }
+
+    static func scanAntigravity(query: SessionQuery, runner: CommandRunning) throws -> SessionGroup {
+        let path = root(.antigravity, query: query)
+        guard query.includeUnarchived else {
+            return SessionGroup(harness: .antigravity, sourcePath: path, sessions: [])
+        }
+        let result = try runner.run(
+            executable: path,
+            arguments: ["conversations", "clean", "--older-than=\(query.olderThanDays)d", "--dry-run"]
+        )
+        guard result.status == 0 else {
+            let message = String(decoding: result.stderr, as: UTF8.self)
+            throw SessionCatalogError.unavailable(message.isEmpty ? "agy conversations clean failed" : message)
+        }
+        let sessions = parseAntigravity(String(decoding: result.stdout, as: UTF8.self), query: query)
+        return SessionGroup(harness: .antigravity, sourcePath: path, sessions: sessions)
+    }
+
+    private static func parseAntigravity(_ output: String, query: SessionQuery) -> [SessionRecord] {
+        var records: [SessionRecord] = []
+        for line in output.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            let parts = text.split(whereSeparator: \.isWhitespace)
+            guard parts.count >= 5,
+                  let id = parts.first.map(String.init),
+                  UUID(uuidString: id) != nil,
+                  parts[4].lowercased() == "main"
+            else { continue }
+            let dateText = String(parts[3])
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = "yyyy-MM-dd"
+            guard let modified = formatter.date(from: dateText), query.includes(modified) else { continue }
+            let parsedTitle = parts.dropFirst(5).joined(separator: " ")
+            let title = parsedTitle.isEmpty ? id : parsedTitle
+            records.append(SessionRecord(
+                id: id,
+                title: title,
+                modifiedAt: modified,
+                sourcePath: root(.antigravity, query: query),
+                sizeBytes: 0
+            ))
+        }
+        return records
+    }
+
+    private static func scanQwen(query: SessionQuery) -> [SessionRecord] {
+        scanFileChats(harness: .qwen, query: query) { name in
+            guard name.hasSuffix(".jsonl") || name.hasSuffix(".runtime.json") else { return nil }
+            let id = String(name.split(separator: ".").first ?? "")
+            return UUID(uuidString: id) == nil ? nil : id.lowercased()
+        }
+    }
+
+    private static func scanGemini(query: SessionQuery) -> [SessionRecord] {
+        let root = root(.gemini, query: query)
+        return scanFileChats(root: root, query: query) { name in
+            guard name.hasPrefix("session-"), name.hasSuffix(".jsonl") || name.hasSuffix(".json") else { return nil }
+            return String(name.split(separator: ".").first ?? "")
+        }
+    }
+
+    private static func scanFileChats(
+        harness: SessionHarness,
+        query: SessionQuery,
+        identifier: (String) -> String?
+    ) -> [SessionRecord] {
+        scanFileChats(root: root(harness, query: query), query: query, identifier: identifier)
+    }
+
+    private static func scanFileChats(
+        root: String,
+        query: SessionQuery,
+        identifier: (String) -> String?
+    ) -> [SessionRecord] {
+        let manager = FileManager.default
+        guard let projects = try? manager.contentsOfDirectory(atPath: root) else { return [] }
+        var records: [SessionRecord] = []
+        for project in projects {
+            let chats = root + "/" + project + "/chats"
+            guard let names = try? manager.contentsOfDirectory(atPath: chats) else { continue }
+            var groups: [String: [String]] = [:]
+            for name in names {
+                guard let id = identifier(name) else { continue }
+                groups[id, default: []].append(name)
+            }
+            for (id, names) in groups {
+                let main = names.first { $0.hasSuffix(".jsonl") && !$0.contains(".ledger.") } ?? names.sorted().first
+                guard let main else { continue }
+                let mainPath = chats + "/" + main
+                if let runtime = jsonObject(at: chats + "/" + id + ".runtime.json"),
+                   let pid = runtime["pid"] as? NSNumber,
+                   FileSafety.isProcessAlive(pid.int32Value) { continue }
+                guard FileSafety.isSafe(mainPath),
+                      let attributes = try? manager.attributesOfItem(atPath: mainPath),
+                      let modified = attributes[.modificationDate] as? Date,
+                      query.includes(modified)
+                else { continue }
+                var paths: [String] = []
+                var bytes: Int64 = 0
+                var valid = true
+                for name in names.sorted() {
+                    let path = chats + "/" + name
+                    guard let size = FileSafety.bytes(at: path) else {
+                        valid = false
+                        break
+                    }
+                    paths.append(path)
+                    bytes += size
+                }
+                guard valid else { continue }
+                records.append(SessionRecord(
+                    id: id,
+                    title: id,
+                    modifiedAt: modified,
+                    sourcePath: mainPath,
+                    filePaths: paths,
+                    sizeBytes: bytes
+                ))
+            }
+        }
+        return records
     }
 
     private static func liveClaudeSessionIDs(query: SessionQuery) -> Set<String> {
