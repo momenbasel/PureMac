@@ -83,7 +83,12 @@ func sessionDate(_ value: Any?) -> Date? {
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = iso.date(from: text) { return date }
         iso.formatOptions = [.withInternetDateTime]
-        return iso.date(from: text)
+        if let date = iso.date(from: text) { return date }
+        let sqlite = DateFormatter()
+        sqlite.locale = Locale(identifier: "en_US_POSIX")
+        sqlite.timeZone = TimeZone(secondsFromGMT: 0)
+        sqlite.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return sqlite.date(from: text)
     default:
         return nil
     }

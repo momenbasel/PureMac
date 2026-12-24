@@ -25,6 +25,14 @@ public enum SessionCatalog {
             sessions = scanClaudeDesktop(query: query)
         case .claudeCode:
             sessions = scanClaudeCode(query: query)
+        case .kimi:
+            sessions = try scanKimi(query: query)
+        case .cursor:
+            sessions = try scanCursor(query: query)
+        case .goose:
+            sessions = try scanGoose(query: query)
+        case .openCode:
+            sessions = try scanOpenCode(query: query)
         default:
             sessions = []
         }
@@ -45,7 +53,7 @@ public enum SessionCatalog {
         case .codex:
             return home + "/.codex"
         case .kimi:
-            return home + "/.kimi-code"
+            return home + "/.kimi-code/database/session-index-v5.sqlite"
         case .cursor:
             return home + "/Library/Application Support/Cursor/User"
         case .goose:
@@ -141,6 +149,159 @@ public enum SessionCatalog {
             }
         }
         return records
+    }
+
+    private static func scanKimi(query: SessionQuery) throws -> [SessionRecord] {
+        let path = root(.kimi, query: query)
+        let database = try SQLiteStore(path: path)
+        let columns = try database.columns(table: "session_summary")
+        guard columns.isSuperset(of: ["id", "archived"]) else { return [] }
+        let timestamp = columns.contains("updated_at") ? "updated_at" : "NULL"
+        let title = columns.contains("title") ? "title" : "id"
+        let rows = try database.query("SELECT id, \(title) AS title, \(timestamp) AS modified FROM session_summary WHERE archived = 1")
+        let directories = kimiSessionDirectories(query: query)
+        let sessionsRoot = query.homeDirectory.path + "/.kimi-code/sessions/"
+        var records: [SessionRecord] = []
+        for row in rows {
+            guard let id = row["id"]?.text,
+                  let modified = sqliteDate(row["modified"]),
+                  query.includes(modified)
+            else { continue }
+            let directory = directories[id]
+            if let directory {
+                guard directory.hasPrefix(sessionsRoot), FileSafety.isSafe(directory) else { continue }
+            }
+            let files = directory.flatMap { FileManager.default.fileExists(atPath: $0) ? [$0] : nil } ?? []
+            records.append(SessionRecord(
+                id: id,
+                title: row["title"]?.text ?? id,
+                modifiedAt: modified,
+                sourcePath: path,
+                filePaths: files,
+                sizeBytes: files.first.flatMap { FileSafety.bytes(at: $0) } ?? 0
+            ))
+        }
+        return records
+    }
+
+    private static func kimiSessionDirectories(query: SessionQuery) -> [String: String] {
+        let path = query.homeDirectory.path + "/.kimi-code/session_index.jsonl"
+        guard FileSafety.isSafe(path), let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [:] }
+        var result: [String: String] = [:]
+        for line in text.split(separator: "\n") {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let id = object["sessionId"] as? String,
+                  let directory = object["sessionDir"] as? String
+            else { continue }
+            result[id] = directory
+        }
+        return result
+    }
+
+    private static func scanCursor(query: SessionQuery) throws -> [SessionRecord] {
+        let base = root(.cursor, query: query)
+        var paths = [base + "/globalStorage/state.vscdb"]
+        if let workspaces = try? FileManager.default.contentsOfDirectory(atPath: base + "/workspaceStorage") {
+            paths += workspaces.map { base + "/workspaceStorage/" + $0 + "/state.vscdb" }
+        }
+        var found: [String: SessionRecord] = [:]
+        for path in paths where FileManager.default.fileExists(atPath: path) {
+            let database = try SQLiteStore(path: path)
+            let headerColumns = try database.columns(table: "composerHeaders")
+            if headerColumns.isSuperset(of: ["composerId", "isArchived"]) {
+                let timestamp = headerColumns.contains("lastUpdatedAt")
+                    ? (headerColumns.contains("createdAt") ? "COALESCE(lastUpdatedAt, createdAt)" : "lastUpdatedAt")
+                    : (headerColumns.contains("createdAt") ? "createdAt" : "NULL")
+                let rows = try database.query("SELECT composerId, \(timestamp) AS modified FROM composerHeaders WHERE isArchived = 1")
+                for row in rows {
+                    guard let id = row["composerId"]?.text,
+                          let modified = sqliteDate(row["modified"]),
+                          query.includes(modified)
+                    else { continue }
+                    found[path + "|" + id] = SessionRecord(
+                        id: id, title: id, modifiedAt: modified, sourcePath: path
+                    )
+                }
+            }
+            let diskColumns = try database.columns(table: "cursorDiskKV")
+            guard diskColumns.isSuperset(of: ["key", "value"]) else { continue }
+            let rows = try database.query("SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'")
+            for row in rows {
+                guard let key = row["key"]?.text,
+                      let value = row["value"]?.text,
+                      let data = value.data(using: .utf8),
+                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      object["isArchived"] as? Bool == true
+                else { continue }
+                let id = object["composerId"] as? String ?? String(key.dropFirst("composerData:".count))
+                guard let modified = sessionDate(object["lastUpdatedAt"] ?? object["createdAt"]),
+                      query.includes(modified)
+                else { continue }
+                let recordKey = path + "|" + id
+                if let existing = found[recordKey], let previous = existing.modifiedAt, previous > modified { continue }
+                found[recordKey] = SessionRecord(
+                    id: id,
+                    title: object["title"] as? String ?? object["name"] as? String ?? id,
+                    modifiedAt: modified,
+                    sourcePath: path,
+                    sizeBytes: Int64(value.utf8.count)
+                )
+            }
+        }
+        return Array(found.values)
+    }
+
+    private static func scanGoose(query: SessionQuery) throws -> [SessionRecord] {
+        let path = root(.goose, query: query)
+        let database = try SQLiteStore(path: path)
+        let columns = try database.columns(table: "sessions")
+        guard columns.isSuperset(of: ["id", "archived_at"]) else { return [] }
+        let title = columns.contains("name") ? "name" : "id"
+        let updated = columns.contains("updated_at") ? "updated_at" : "archived_at"
+        let created = columns.contains("created_at") ? "created_at" : "archived_at"
+        let rows = try database.query(
+            "SELECT id, \(title) AS title, COALESCE(\(updated), \(created), archived_at) AS modified FROM sessions WHERE archived_at IS NOT NULL"
+        )
+        return rows.compactMap { row in
+            guard let id = row["id"]?.text,
+                  let modified = sqliteDate(row["modified"]),
+                  query.includes(modified)
+            else { return nil }
+            return SessionRecord(
+                id: id,
+                title: row["title"]?.text ?? id,
+                modifiedAt: modified,
+                sourcePath: path
+            )
+        }
+    }
+
+    private static func scanOpenCode(query: SessionQuery) throws -> [SessionRecord] {
+        let path = root(.openCode, query: query)
+        let database = try SQLiteStore(path: path)
+        var found: [String: SessionRecord] = [:]
+        for table in ["session", "session_v2"] {
+            let columns = try database.columns(table: table)
+            guard columns.isSuperset(of: ["id", "time_archived", "time_updated"]) else { continue }
+            let title = columns.contains("title") ? "title" : "id"
+            let rows = try database.query(
+                "SELECT id, \(title) AS title, time_updated AS modified FROM \(table) WHERE time_archived IS NOT NULL"
+            )
+            for row in rows {
+                guard let id = row["id"]?.text,
+                      let modified = sqliteDate(row["modified"]),
+                      query.includes(modified)
+                else { continue }
+                if let existing = found[id], let previous = existing.modifiedAt, previous > modified { continue }
+                found[id] = SessionRecord(
+                    id: id,
+                    title: row["title"]?.text ?? id,
+                    modifiedAt: modified,
+                    sourcePath: path
+                )
+            }
+        }
+        return Array(found.values)
     }
 
     private static func liveClaudeSessionIDs(query: SessionQuery) -> Set<String> {

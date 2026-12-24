@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 import ArchivedSessions
 
 final class ArchivedSessionCatalogTests: XCTestCase {
@@ -104,8 +105,115 @@ final class ArchivedSessionCatalogTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: foreign, encoding: .utf8), "private")
     }
 
-    private func query() -> SessionQuery {
-        SessionQuery(homeDirectory: home, now: now, olderThanDays: 2)
+    func testKimiUsesArchivedDatabaseRowsAndJournalPaths() throws {
+        let database = home.appendingPathComponent(".kimi-code/database/session-index-v5.sqlite")
+        try fileManager.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try execute(
+            """
+            CREATE TABLE session_summary (id TEXT PRIMARY KEY, title TEXT, updated_at INTEGER, archived INTEGER);
+            INSERT INTO session_summary VALUES ('kimi-old', 'Old Kimi', \(milliseconds(daysBeforeNow: 4)), 1);
+            INSERT INTO session_summary VALUES ('kimi-recent', 'Recent Kimi', \(milliseconds(daysBeforeNow: 1)), 1);
+            INSERT INTO session_summary VALUES ('kimi-active', 'Active Kimi', \(milliseconds(daysBeforeNow: 9)), 0);
+            """,
+            on: database
+        )
+        let sessionDirectory = home.appendingPathComponent(".kimi-code/sessions/work/old", isDirectory: true)
+        try write("session", to: sessionDirectory.appendingPathComponent("data.json"))
+        let journal = home.appendingPathComponent(".kimi-code/session_index.jsonl")
+        try write(#"{"sessionId":"kimi-old","sessionDir":"\#(sessionDirectory.path)"}"# + "\n", to: journal)
+
+        let group = try SessionCatalog.scan(.kimi, query: query())
+
+        XCTAssertEqual(group.sessions.map(\.id), ["kimi-old"])
+        XCTAssertEqual(group.sessions.first?.title, "Old Kimi")
+        XCTAssertEqual(group.sessions.first?.filePaths, [sessionDirectory.path])
+        XCTAssertEqual(group.sourcePath, database.path)
+    }
+
+    func testCursorReadsHeaderAndComposerDataArchives() throws {
+        let database = home.appendingPathComponent("Library/Application Support/Cursor/User/globalStorage/state.vscdb")
+        try fileManager.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let composerJSON = #"{"composerId":"cursor-json","title":"JSON archived","isArchived":true,"lastUpdatedAt":\#(milliseconds(daysBeforeNow: 5))}"#
+        try execute(
+            """
+            CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, lastUpdatedAt INTEGER, createdAt INTEGER, isArchived INTEGER);
+            CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value BLOB);
+            INSERT INTO composerHeaders VALUES ('cursor-header', \(milliseconds(daysBeforeNow: 4)), \(milliseconds(daysBeforeNow: 8)), 1);
+            INSERT INTO composerHeaders VALUES ('cursor-active', \(milliseconds(daysBeforeNow: 8)), \(milliseconds(daysBeforeNow: 8)), 0);
+            INSERT INTO cursorDiskKV VALUES ('composerData:cursor-json', \(quote(composerJSON)));
+            """,
+            on: database
+        )
+
+        let group = try SessionCatalog.scan(.cursor, query: query())
+
+        XCTAssertEqual(Set(group.sessions.map(\.id)), ["cursor-header", "cursor-json"])
+        XCTAssertEqual(group.sessions.first { $0.id == "cursor-json" }?.title, "JSON archived")
+        XCTAssertTrue(group.sessions.allSatisfy { $0.sourcePath == database.path })
+    }
+
+    func testGooseAndOpenCodeRequireArchiveTimestamps() throws {
+        let goose = home.appendingPathComponent(".local/share/goose/sessions/sessions.db")
+        try fileManager.createDirectory(at: goose.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try execute(
+            """
+            CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT, updated_at TEXT, created_at TEXT, archived_at TEXT);
+            INSERT INTO sessions VALUES ('goose-old', 'Old Goose', '2026-12-20 00:00:00', '2026-12-19 00:00:00', '2026-12-20 00:00:00');
+            INSERT INTO sessions VALUES ('goose-active', 'Active Goose', '2026-12-20 00:00:00', '2026-12-19 00:00:00', NULL);
+            """,
+            on: goose
+        )
+        let openCode = home.appendingPathComponent(".local/share/opencode/opencode.db")
+        try fileManager.createDirectory(at: openCode.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try execute(
+            """
+            CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER, time_archived INTEGER);
+            CREATE TABLE session_v2 (id TEXT PRIMARY KEY, title TEXT, time_updated INTEGER, time_archived INTEGER);
+            INSERT INTO session VALUES ('oc-old', 'Old OpenCode', \(milliseconds(daysBeforeNow: 4)), 1);
+            INSERT INTO session_v2 VALUES ('oc-old', 'Old OpenCode', \(milliseconds(daysBeforeNow: 4)), 1);
+            INSERT INTO session VALUES ('oc-active', 'Active OpenCode', \(milliseconds(daysBeforeNow: 8)), NULL);
+            """,
+            on: openCode
+        )
+
+        let gooseGroup = try SessionCatalog.scan(.goose, query: query(now: Date(timeIntervalSince1970: 1_800_000_000)))
+        let openCodeGroup = try SessionCatalog.scan(.openCode, query: query())
+
+        XCTAssertEqual(gooseGroup.sessions.map(\.id), ["goose-old"])
+        XCTAssertEqual(openCodeGroup.sessions.map(\.id), ["oc-old"])
+    }
+
+    func testUnknownSQLiteSchemasFailClosed() throws {
+        let kimi = home.appendingPathComponent(".kimi-code/database/session-index-v5.sqlite")
+        try fileManager.createDirectory(at: kimi.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try execute("CREATE TABLE session_summary (id TEXT PRIMARY KEY, title TEXT);", on: kimi)
+        let goose = home.appendingPathComponent(".local/share/goose/sessions/sessions.db")
+        try fileManager.createDirectory(at: goose.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, name TEXT);", on: goose)
+
+        XCTAssertTrue(try SessionCatalog.scan(.kimi, query: query()).sessions.isEmpty)
+        XCTAssertTrue(try SessionCatalog.scan(.goose, query: query()).sessions.isEmpty)
+    }
+
+    private func query(now: Date? = nil) -> SessionQuery {
+        SessionQuery(homeDirectory: home, now: now ?? self.now, olderThanDays: 2)
+    }
+
+    private func execute(_ sql: String, on database: URL) throws {
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &handle), SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        var error: UnsafeMutablePointer<CChar>?
+        let status = sqlite3_exec(handle, sql, nil, nil, &error)
+        if status != SQLITE_OK {
+            let message = error.map { String(cString: $0) } ?? "unknown SQLite error"
+            sqlite3_free(error)
+            XCTFail(message)
+        }
+    }
+
+    private func quote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "''") + "'"
     }
 
     private func milliseconds(daysBeforeNow days: Double) -> Int64 {
