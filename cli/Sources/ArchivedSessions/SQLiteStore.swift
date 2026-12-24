@@ -100,6 +100,26 @@ final class SQLiteStore {
         return output
     }
 
+    func execute(_ sql: String, bindings: [SQLiteValue] = []) throws {
+        _ = try query(sql, bindings: bindings)
+    }
+
+    var changes: Int {
+        Int(sqlite3_changes(handle))
+    }
+
+    func transaction<T>(_ body: () throws -> T) throws -> T {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try execute("COMMIT")
+            return result
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     private static func value(statement: OpaquePointer?, index: Int32) -> SQLiteValue {
         switch sqlite3_column_type(statement, index) {
         case SQLITE_NULL:
