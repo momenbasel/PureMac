@@ -1069,8 +1069,8 @@
 "Node Modules" = "ماژول‌های Node";
 "Rust project target folders, cleaned with cargo clean" = "پوشه‌های target پروژه‌های Rust که با cargo clean پاک می‌شوند";
 "node_modules folders in your projects" = "پوشه‌های node_modules در پروژه‌های شما";
-"Next.js Builds" = "بیلدهای Next.js";
-".next build and cache folders in your projects" = "پوشه‌های بیلد و کش ‎.next در پروژه‌های شما";
+"Project Builds" = "بیلدهای پروژه";
+"Build and cache folders in your projects" = "پوشه‌های بیلد و کش در پروژه‌های شما";
 "Select All Copies" = "انتخاب همهٔ نسخه‌ها";
 "Dev Tool Caches" = "حافظه‌های نهان ابزارهای توسعه";
 "Package, build, and download caches of developer tools" = "حافظه‌های نهان بسته، ساخت و دانلود ابزارهای توسعه";

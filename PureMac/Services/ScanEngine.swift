@@ -96,8 +96,8 @@ actor ScanEngine {
             return scanRustTargets()
         case .nodeModules:
             return scanNodeModules()
-        case .nextBuilds:
-            return scanNextBuilds()
+        case .projectBuilds:
+            return scanProjectBuilds()
         case .universalBinaries:
             return scanUniversalBinaries()
         case .languageFiles:
@@ -973,12 +973,12 @@ actor ScanEngine {
         return CategoryResult(category: .nodeModules, items: items, totalSize: totalSize)
     }
 
-    /// `.next` folders that sit next to a `package.json`. Opt-in like
+    /// Build and cache folders that `ProjectArtifacts` recognizes. Opt-in like
     /// node_modules.
-    private func scanNextBuilds() -> CategoryResult {
-        let items = projectArtifactItems(for: .nextBuilds)
+    private func scanProjectBuilds() -> CategoryResult {
+        let items = projectArtifactItems(for: .projectBuilds)
         let totalSize = items.reduce(0) { $0 + $1.size }
-        return CategoryResult(category: .nextBuilds, items: items, totalSize: totalSize)
+        return CategoryResult(category: .projectBuilds, items: items, totalSize: totalSize)
     }
 
     /// Top-level home folders that never hold source projects. ~/Library is
@@ -1020,23 +1020,27 @@ actor ScanEngine {
             errorHandler: { _, _ in true }
         ) else { return [:] }
 
-        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: [], .nextBuilds: []]
+        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: [], .projectBuilds: []]
+        var hiddenBuilds: Set<String> = []
         for case let url as URL in enumerator {
             if Task.isCancelled { return nil }
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isSymbolicLink != true else { continue }
             let name = url.lastPathComponent
-            // .next is hidden, so the walk never yields it; its sibling
-            // package.json is what leads there.
-            if name == "package.json" {
-                let next = ([home] + url.pathComponents.suffix(enumerator.level).dropLast() + [".next"])
-                    .joined(separator: "/")
-                if Self.isNextBuildDirectory(next, home: home),
-                   let item = projectArtifactItem(at: next, category: .nextBuilds) {
-                    found[.nextBuilds, default: []].append(item)
+            guard values.isDirectory == true else {
+                // The walk never yields a hidden folder; the manifest beside
+                // it is what leads there.
+                for folder in ProjectArtifacts.hiddenFoldersByManifest[name] ?? [] {
+                    let path = ([home] + url.pathComponents.suffix(enumerator.level).dropLast() + [folder])
+                        .joined(separator: "/")
+                    if hiddenBuilds.insert(path).inserted,
+                       let tool = ProjectArtifacts.tool(forFolder: path, home: home),
+                       let item = projectArtifactItem(at: path, category: .projectBuilds, tool: tool) {
+                        found[.projectBuilds, default: []].append(item)
+                    }
                 }
+                continue
             }
-            guard values.isDirectory == true else { continue }
             if enumerator.level == 1, Self.projectSearchExcludedTopLevel.contains(name) {
                 enumerator.skipDescendants()
                 continue
@@ -1046,29 +1050,40 @@ actor ScanEngine {
             // fail the home-prefix checks shared with CleaningEngine.
             let path = ([home] + url.pathComponents.suffix(enumerator.level)).joined(separator: "/")
             report(path)
+            var tool: String?
             let category: CleaningCategory?
             switch name {
             case "node_modules":
                 category = Self.isNodeModulesDirectory(path, home: home) ? .nodeModules : nil
             case "target":
-                category = Self.isRustTargetDirectory(path, home: home) ? .rustTargets : nil
-            default:
-                if enumerator.level >= Self.projectSearchMaxDepth {
-                    enumerator.skipDescendants()
+                if Self.isRustTargetDirectory(path, home: home) {
+                    category = .rustTargets
+                } else {
+                    tool = ProjectArtifacts.tool(forFolder: path, home: home)
+                    category = tool == nil ? nil : .projectBuilds
                 }
-                continue
+            default:
+                // A folder no tool claims may be source, so the walk goes on.
+                tool = ProjectArtifacts.tool(forFolder: path, home: home)
+                guard tool != nil else {
+                    if enumerator.level >= Self.projectSearchMaxDepth {
+                        enumerator.skipDescendants()
+                    }
+                    continue
+                }
+                category = .projectBuilds
             }
             enumerator.skipDescendants()
-            guard let category, let item = projectArtifactItem(at: path, category: category) else { continue }
+            guard let category, let item = projectArtifactItem(at: path, category: category, tool: tool) else { continue }
             found[category, default: []].append(item)
         }
         return found.mapValues { items in items.sorted { $0.size > $1.size } }
     }
 
-    private func projectArtifactItem(at path: String, category: CleaningCategory) -> CleanableItem? {
-        // The .next folder's own date misses deeper writes and moves when
+    private func projectArtifactItem(at path: String, category: CleaningCategory, tool: String?) -> CleanableItem? {
+        // A build folder's own date misses deeper writes and moves when
         // Finder writes a .DS_Store, so date it by its newest file.
-        let datesByContents = category == .nextBuilds
+        let datesByContents = category == .projectBuilds
         var newestFile: Date?
         // Hidden entries matter here: pnpm keeps the whole payload in
         // node_modules/.pnpm and cargo writes .fingerprint dirs.
@@ -1079,8 +1094,9 @@ actor ScanEngine {
             newestFile = max(date, newestFile ?? date)
         }
         guard size > 1024 else { return nil }
+        let project = Self.projectDisplayName(forArtifactAt: path, home: home)
         return CleanableItem(
-            name: Self.projectDisplayName(forArtifactAt: path, home: home),
+            name: tool.map { "\($0) · \(project)" } ?? project,
             path: path,
             size: size,
             category: category,
@@ -1115,23 +1131,13 @@ actor ScanEngine {
     /// inside the home folder but outside ~/Library, and not nested inside
     /// another `node_modules`.
     nonisolated static func isNodeModulesDirectory(_ path: String, home: String) -> Bool {
-        isPackageArtifactDirectory(path, named: "node_modules", home: home)
-    }
-
-    /// The same placement rules as `isNodeModulesDirectory`, for a Next.js
-    /// `.next` folder.
-    nonisolated static func isNextBuildDirectory(_ path: String, home: String) -> Bool {
-        isPackageArtifactDirectory(path, named: ".next", home: home)
-    }
-
-    nonisolated private static func isPackageArtifactDirectory(_ path: String, named name: String, home: String) -> Bool {
-        guard isProjectArtifactPath(path, named: name, home: home) else { return false }
+        guard isProjectArtifactPath(path, named: "node_modules", home: home) else { return false }
         let project = (path as NSString).deletingLastPathComponent
         guard !project.split(separator: "/").contains("node_modules") else { return false }
         return isRegularFile(project + "/package.json")
     }
 
-    nonisolated private static func isProjectArtifactPath(_ path: String, named name: String, home: String) -> Bool {
+    nonisolated static func isProjectArtifactPath(_ path: String, named name: String, home: String) -> Bool {
         guard path.hasPrefix("/"),
               !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               path == (path as NSString).standardizingPath,
@@ -1150,7 +1156,7 @@ actor ScanEngine {
         return type != .typeSymbolicLink
     }
 
-    nonisolated private static func isRegularFile(_ path: String) -> Bool {
+    nonisolated static func isRegularFile(_ path: String) -> Bool {
         let type = (try? FileManager.default.attributesOfItem(atPath: path)[.type]) as? FileAttributeType
         return type == .typeRegular
     }

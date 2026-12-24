@@ -1069,8 +1069,8 @@
 "Node Modules" = "Moduli Node";
 "Rust project target folders, cleaned with cargo clean" = "Cartelle target dei progetti Rust, pulite con cargo clean";
 "node_modules folders in your projects" = "Cartelle node_modules nei tuoi progetti";
-"Next.js Builds" = "Build di Next.js";
-".next build and cache folders in your projects" = "Cartelle .next di build e cache nei tuoi progetti";
+"Project Builds" = "Build dei progetti";
+"Build and cache folders in your projects" = "Cartelle di build e cache nei tuoi progetti";
 "Select All Copies" = "Seleziona tutte le copie";
 "Dev Tool Caches" = "Cache degli strumenti di sviluppo";
 "Package, build, and download caches of developer tools" = "Cache di pacchetti, compilazione e download degli strumenti di sviluppo";

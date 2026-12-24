@@ -111,7 +111,7 @@ final class NodeCachePathTests: XCTestCase {
         )
     }
 
-    // MARK: - Project artifacts (Rust targets, node_modules, .next)
+    // MARK: - Project artifacts (Rust targets, node_modules, project builds)
 
     private func makeHome() throws -> String {
         let url = FileManager.default.temporaryDirectory
@@ -191,28 +191,203 @@ final class NodeCachePathTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path)
     }
 
-    func testNextBuildRequiresPackageJsonAndProjectPlacement() throws {
+    private func findGit() throws -> String {
+        let paths = [
+            "/Library/Developer/CommandLineTools/usr/bin/git",
+            "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+            "/opt/homebrew/bin/git",
+            "/usr/local/bin/git",
+        ]
+        guard let git = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw XCTSkip("git is not installed")
+        }
+        return git
+    }
+
+    private func git(_ project: String, _ arguments: String...) throws {
+        let status = SimulatorRuntimeSupport.runStatus(try findGit(), ["-C", project] + arguments)
+        XCTAssertEqual(status, 0, arguments.joined(separator: " "))
+    }
+
+    private func makeRepo(_ project: String, ignoring folders: [String]) throws {
+        try makeDir(project)
+        try git(project, "init", "-q")
+        // The developer's own global ignore file must not decide the result.
+        try git(project, "config", "core.excludesfile", "/dev/null")
+        try folders.map { "\($0)/\n" }.joined()
+            .write(toFile: "\(project)/.gitignore", atomically: true, encoding: .utf8)
+    }
+
+    private func makeFolder(_ path: String) throws {
+        try makeDir(path)
+        try write("\(path)/output")
+    }
+
+    private func projectBuilds(_ home: String) async -> [CleanableItem] {
+        await ScanEngine(homeDirectory: URL(fileURLWithPath: home)).scanCategory(.projectBuilds).items
+    }
+
+    private func buildItem(_ path: String) -> CleanableItem {
+        CleanableItem(name: "fixture", path: path, size: 10, category: .projectBuilds,
+                      isSelected: true, lastModified: nil)
+    }
+
+    func testHiddenBuildFoldersAreListedBesideTheirManifestWithoutGit() async throws {
+        let home = try makeHome()
+        let table: [(tool: String, manifest: String, folder: String)] = [
+            ("Flutter", "pubspec.yaml", ".dart_tool"),
+            ("Gradle", "build.gradle", ".gradle"),
+            ("Gradle", "build.gradle.kts", ".cxx"),
+            ("SwiftPM", "Package.swift", ".build"),
+            ("Python", "pyproject.toml", ".mypy_cache"),
+            ("Python", "setup.py", ".ruff_cache"),
+            ("Python", "setup.cfg", ".pytest_cache"),
+            ("Python", "tox.ini", ".tox"),
+            ("Next.js", "package.json", ".next"),
+            ("Nuxt", "package.json", ".nuxt"),
+            ("Nuxt", "package.json", ".output"),
+            ("SvelteKit", "package.json", ".svelte-kit"),
+            ("Angular", "package.json", ".angular"),
+            ("Astro", "package.json", ".astro"),
+            ("Docusaurus", "package.json", ".docusaurus"),
+            ("Turborepo", "package.json", ".turbo"),
+            ("Parcel", "package.json", ".parcel-cache"),
+        ]
+        var expected: [String: String] = [:]
+        for (index, row) in table.enumerated() {
+            let project = "\(home)/code/p\(index)"
+            try makeFolder("\(project)/\(row.folder)")
+            try touch("\(project)/\(row.manifest)")
+            expected["\(project)/\(row.folder)"] = "\(row.tool) · ~/code/p\(index)"
+        }
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0.name) }), expected)
+        XCTAssertTrue(items.allSatisfy { !$0.isSelected && $0.selectOnlyByHand })
+    }
+
+    func testVisibleBuildFoldersAreListedOnlyWhenGitIgnoresThem() async throws {
+        _ = try findGit()
+        let home = try makeHome()
+        let table: [(tool: String, manifest: String, folder: String)] = [
+            ("Flutter", "pubspec.yaml", "build"),
+            ("Gradle", "settings.gradle", "build"),
+            ("Gradle", "settings.gradle.kts", "build"),
+            ("Xcode", "App.xcodeproj", "build"),
+            ("Xcode", "App.xcworkspace", "DerivedData"),
+            ("Maven", "pom.xml", "target"),
+            (".NET", "App.csproj", "bin"),
+            (".NET", "App.fsproj", "obj"),
+            (".NET", "App.vbproj", "bin"),
+            ("CMake", "CMakeLists.txt", "build"),
+            ("Elixir", "mix.exs", "_build"),
+            ("Python", "requirements.txt", "build"),
+            ("Python", "pyproject.toml", "dist"),
+            ("Storybook", "package.json", "storybook-static"),
+            ("JavaScript", "package.json", "dist"),
+            ("JavaScript", "package.json", "build"),
+            ("JavaScript", "package.json", "out"),
+        ]
+        var expected: [String: String] = [:]
+        for (index, row) in table.enumerated() {
+            for state in ["ignored", "unignored", "tracked", "norepo"] {
+                let project = "\(home)/code/\(state)\(index)"
+                try makeFolder("\(project)/\(row.folder)")
+                try touch("\(project)/\(row.manifest)")
+                if state == "norepo" { continue }
+                try makeRepo(project, ignoring: state == "unignored" ? [] : [row.folder])
+                if state == "tracked" { try git(project, "add", "-f", "\(row.folder)/output") }
+            }
+            expected["\(home)/code/ignored\(index)/\(row.folder)"] = "\(row.tool) · ~/code/ignored\(index)"
+        }
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.path, $0.name) }), expected)
+    }
+
+    func testVisibleBuildIsNotListedWhenGitIgnoresTheWholeProject() async throws {
+        let home = try makeHome()
+        try makeRepo(home, ignoring: [])
+        try "*\n".write(toFile: "\(home)/.gitignore", atomically: true, encoding: .utf8)
+        try makeFolder("\(home)/code/web/build")
+        try touch("\(home)/code/web/package.json")
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(items, [])
+    }
+
+    func testFirstRuleWinsAndEachFolderGivesOneRow() async throws {
+        let home = try makeHome()
+        let app = "\(home)/code/app"
+        let android = "\(home)/code/android"
+        try makeRepo(app, ignoring: ["build"])
+        try makeFolder("\(app)/build")
+        try touch("\(app)/package.json")
+        try touch("\(app)/pubspec.yaml")
+        try makeFolder("\(android)/.gradle")
+        try touch("\(android)/build.gradle")
+        try touch("\(android)/settings.gradle")
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(items.map(\.name).sorted(), ["Flutter · ~/code/app", "Gradle · ~/code/android"])
+    }
+
+    func testListedFolderIsNotSearchedButSourceFolderIs() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        try makeRepo(project, ignoring: ["dist"])
+        try touch("\(project)/package.json")
+        try makeFolder("\(project)/dist/build")
+        try touch("\(project)/dist/package.json")
+        try makeFolder("\(project)/build/tool/.next")
+        try touch("\(project)/build/tool/package.json")
+        try git(project, "add", "-f", "build/tool/package.json")
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(items.map(\.path).sorted(), ["\(project)/build/tool/.next", "\(project)/dist"])
+    }
+
+    func testStateAndDependencyFoldersAreNeverListed() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        let folders = [".vercel", ".wrangler", ".venv", "Pods", "vendor"]
+        try makeRepo(project, ignoring: folders)
+        try touch("\(project)/package.json")
+        try touch("\(project)/pyproject.toml")
+        for folder in folders { try makeFolder("\(project)/\(folder)") }
+
+        let items = await projectBuilds(home)
+
+        XCTAssertEqual(items, [])
+    }
+
+    func testProjectBuildRequiresManifestAndProjectPlacement() throws {
         let home = try makeHome()
         let project = "\(home)/code/web"
         try makeDir("\(project)/.next")
-        XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(project)/.next", home: home))
+        XCTAssertNil(ProjectArtifacts.tool(forFolder: "\(project)/.next", home: home))
         try touch("\(project)/package.json")
-        XCTAssertTrue(ScanEngine.isNextBuildDirectory("\(project)/.next", home: home))
+        XCTAssertEqual(ProjectArtifacts.tool(forFolder: "\(project)/.next", home: home), "Next.js")
 
         for rejected in [home, "\(home)/Library/app", "\(home)/.hidden/app", "\(project)/node_modules/dep"] {
             try makeDir("\(rejected)/.next")
             try touch("\(rejected)/package.json")
-            XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(rejected)/.next", home: home), rejected)
+            XCTAssertNil(ProjectArtifacts.tool(forFolder: "\(rejected)/.next", home: home), rejected)
         }
 
         let linked = "\(home)/code/linked"
         try makeDir(linked)
         try touch("\(linked)/package.json")
         try FileManager.default.createSymbolicLink(atPath: "\(linked)/.next", withDestinationPath: "\(project)/.next")
-        XCTAssertFalse(ScanEngine.isNextBuildDirectory("\(linked)/.next", home: home))
+        XCTAssertNil(ProjectArtifacts.tool(forFolder: "\(linked)/.next", home: home))
     }
 
-    func testScanListsNextBuildsApartFromNodeModules() async throws {
+    func testScanListsProjectBuildsApartFromNodeModules() async throws {
         let home = try makeHome()
         let project = "\(home)/code/web"
         let app = "\(home)/code/mono/apps/web"
@@ -226,15 +401,14 @@ final class NodeCachePathTests: XCTestCase {
         try write("\(app)/.next/build.js")
 
         let engine = ScanEngine(homeDirectory: URL(fileURLWithPath: home))
-        let next = await engine.scanCategory(.nextBuilds)
+        let builds = await engine.scanCategory(.projectBuilds)
         let node = await engine.scanCategory(.nodeModules)
 
-        XCTAssertEqual(next.items.map(\.path), ["\(project)/.next", "\(app)/.next"])
+        XCTAssertEqual(builds.items.map(\.path), ["\(project)/.next", "\(app)/.next"])
         XCTAssertEqual(node.items.map(\.path), ["\(project)/node_modules"])
-        XCTAssertTrue((next.items + node.items).allSatisfy { !$0.isSelected && $0.selectOnlyByHand })
     }
 
-    func testNextBuildIsDatedByItsNewestBuildFile() async throws {
+    func testProjectBuildIsDatedByItsNewestBuildFile() async throws {
         let home = try makeHome()
         let project = "\(home)/code/web"
         let next = "\(project)/.next"
@@ -251,52 +425,93 @@ final class NodeCachePathTests: XCTestCase {
         try setDate(old, "\(next)/dev")
         try setDate(old, next)
 
-        let result = await ScanEngine(homeDirectory: URL(fileURLWithPath: home)).scanCategory(.nextBuilds)
+        let items = await projectBuilds(home)
 
-        XCTAssertEqual(result.items.first?.lastModified, lastRun)
+        XCTAssertEqual(items.first?.lastModified, lastRun)
     }
 
-    func testCleaningRemovesOnlyTheNextBuild() async throws {
+    func testReviewSaysTrashForVisibleFoldersAndDeleteForHiddenOnes() {
+        XCTAssertEqual(CleanupOperation(buildItem("/Users/example/code/app/build")), .trash)
+        XCTAssertEqual(CleanupOperation(buildItem("/Users/example/code/app/.next")), .delete)
+    }
+
+    func testCleaningDeletesOnlyTheHiddenBuild() async throws {
         let home = try makeHome()
         let project = "\(home)/code/web"
         try makeDir("\(project)/.next/cache")
         try makeDir("\(project)/node_modules/dep")
         try touch("\(project)/package.json")
         try touch("\(project)/page.tsx")
-        let item = CleanableItem(
-            name: "~/code/web",
-            path: "\(project)/.next",
-            size: 10,
-            category: .nextBuilds,
-            isSelected: true,
-            lastModified: nil
-        )
 
         let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home))
-            .cleanItems([item]) { _ in }
+            .cleanItems([buildItem("\(project)/.next")]) { _ in }
 
         XCTAssertEqual(result.itemsCleaned, 1, "\(result.errors)")
+        XCTAssertEqual(result.receiptRows.map(\.disposition), [.removed])
         XCTAssertFalse(FileManager.default.fileExists(atPath: "\(project)/.next"))
         for kept in ["package.json", "page.tsx", "node_modules/dep"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: "\(project)/\(kept)"), kept)
         }
     }
 
-    func testCleaningRefusesNextBuildWithoutPackageJson() async throws {
+    func testCleaningMovesAnIgnoredBuildToTheTrash() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        try makeRepo(project, ignoring: ["build"])
+        try touch("\(project)/package.json")
+        try makeFolder("\(project)/build")
+
+        let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home))
+            .cleanItems([buildItem("\(project)/build")]) { _ in }
+        defer { result.trashedPaths.forEach { try? FileManager.default.removeItem(atPath: $0) } }
+
+        XCTAssertEqual(result.itemsCleaned, 1, "\(result.errors)")
+        XCTAssertEqual(result.receiptRows.map(\.disposition), [.trashed])
+        XCTAssertEqual(result.freedSpace, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(project)/build"))
+        let trashed = try XCTUnwrap(result.trashedPaths.first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trashed + "/output"))
+    }
+
+    func testPutBackRestoresATrashedBuild() async throws {
+        let home = try makeHome()
+        let build = URL(fileURLWithPath: "\(home)/code/web/build")
+        let trash = URL(fileURLWithPath: "\(home)/trash/build")
+        try makeFolder(build.path)
+        try makeDir("\(home)/trash")
+        let moved = try TrackedTrashMove.capture(from: build) {
+            try FileManager.default.moveItem(at: $0, to: trash)
+            return trash
+        }
+
+        try await CleaningEngine(homeDirectory: URL(fileURLWithPath: home)).putBack(try XCTUnwrap(moved.recovery))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "\(build.path)/output"))
+    }
+
+    func testCleaningRefusesABuildThatBecameTrackedAfterTheScan() async throws {
+        let home = try makeHome()
+        let project = "\(home)/code/web"
+        try makeRepo(project, ignoring: ["build"])
+        try touch("\(project)/package.json")
+        try makeFolder("\(project)/build")
+        let items = await projectBuilds(home)
+        XCTAssertEqual(items.map(\.path), ["\(project)/build"])
+        try git(project, "add", "-f", "build/output")
+
+        let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home)).cleanItems(items) { _ in }
+
+        XCTAssertEqual(result.itemsCleaned, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "\(project)/build/output"))
+    }
+
+    func testCleaningRefusesHiddenBuildWithoutManifest() async throws {
         let home = try makeHome()
         let folder = "\(home)/Documents/keep/.next"
         try makeDir(folder)
-        let item = CleanableItem(
-            name: "keep",
-            path: folder,
-            size: 10,
-            category: .nextBuilds,
-            isSelected: true,
-            lastModified: nil
-        )
 
         let result = await CleaningEngine(homeDirectory: URL(fileURLWithPath: home))
-            .cleanItems([item]) { _ in }
+            .cleanItems([buildItem(folder)]) { _ in }
 
         XCTAssertEqual(result.itemsCleaned, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder))
