@@ -46,6 +46,36 @@ struct StorageScanResult: Sendable {
     var isPartial: Bool { inaccessibleCount > 0 || skippedCount > 0 }
 }
 
+struct StorageComparison: Sendable {
+    let netChange: Int64
+    let isPartial: Bool
+    let changes: [URL: Int64]
+    let firstSeen: Set<URL>
+    let missing: [StorageEntry]
+
+    init?(previous: StorageScanResult, current: StorageScanResult) {
+        guard previous.rootURL == current.rootURL else { return nil }
+        netChange = current.totalAllocatedSize - previous.totalAllocatedSize
+        isPartial = previous.isPartial || current.isPartial
+        var remaining = Dictionary(previous.entries.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        var deltas: [URL: Int64] = [:]
+        var added: Set<URL> = []
+        for entry in current.entries {
+            if let old = remaining.removeValue(forKey: entry.url) {
+                if old.allocatedSize != entry.allocatedSize {
+                    deltas[entry.url] = entry.allocatedSize - old.allocatedSize
+                }
+            } else {
+                added.insert(entry.url)
+                deltas[entry.url] = entry.allocatedSize
+            }
+        }
+        missing = previous.entries.filter { remaining[$0.url] != nil }
+        changes = deltas
+        firstSeen = added
+    }
+}
+
 enum StorageExplorerError: LocalizedError, Equatable {
     case notDirectory(String)
     case symbolicLink(String)
@@ -104,6 +134,10 @@ actor StorageExplorer {
         .isUbiquitousItemKey,
         .ubiquitousItemDownloadingStatusKey
     ]
+
+    func compare(_ result: StorageScanResult, with previous: StorageScanResult) -> StorageComparison? {
+        StorageComparison(previous: previous, current: result)
+    }
 
     func scan(
         at selectedURL: URL,

@@ -1250,3 +1250,9 @@
 "Remove local copy only: %lld · %@" = "ローカルコピーのみ削除: %lld · %@";
 "Delete permanently: %lld · %@" = "完全に削除: %lld · %@";
 "On this Mac" = "このMac上";
+"Since last scan" = "前回のスキャンから";
+"Change" = "変化量";
+"First seen" = "初検出";
+"Changes only" = "変更のみ";
+"No longer listed" = "一覧から消えた項目";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "前回のスキャンに含まれていたパスです。移動したか、アクセスできなくなった可能性があります。";

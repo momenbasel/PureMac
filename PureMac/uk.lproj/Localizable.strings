@@ -1250,3 +1250,9 @@
 "Remove local copy only: %lld · %@" = "Вилучити лише локальну копію: %lld · %@";
 "Delete permanently: %lld · %@" = "Вилучити безповоротно: %lld · %@";
 "On this Mac" = "На цьому Mac";
+"Since last scan" = "З попереднього сканування";
+"Change" = "Зміна";
+"First seen" = "Уперше";
+"Changes only" = "Лише зміни";
+"No longer listed" = "Більше немає в списку";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "Ці шляхи були видимі під час попереднього сканування. Можливо, їх перемістили або вони стали недоступними.";

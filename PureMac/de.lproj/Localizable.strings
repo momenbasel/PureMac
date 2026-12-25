@@ -1253,3 +1253,9 @@
 "Remove local copy only: %lld · %@" = "Nur lokale Kopie entfernen: %lld · %@";
 "Delete permanently: %lld · %@" = "Endgültig löschen: %lld · %@";
 "On this Mac" = "Auf diesem Mac";
+"Since last scan" = "Seit dem letzten Scan";
+"Change" = "Änderung";
+"First seen" = "Erstmals erfasst";
+"Changes only" = "Nur Änderungen";
+"No longer listed" = "Nicht mehr gelistet";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "Diese Pfade waren im letzten Scan enthalten. Sie wurden möglicherweise verschoben oder sind nicht mehr zugänglich.";

@@ -1250,3 +1250,9 @@
 "Remove local copy only: %lld · %@" = "فقط حذف نسخهٔ محلی: %lld · %@";
 "Delete permanently: %lld · %@" = "حذف دائمی: %lld · %@";
 "On this Mac" = "روی این مک";
+"Since last scan" = "از آخرین اسکن";
+"Change" = "تغییر";
+"First seen" = "اولین مشاهده";
+"Changes only" = "فقط تغییرات";
+"No longer listed" = "دیگر در فهرست نیستند";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "این مسیرها در اسکن قبلی دیده شدند. ممکن است جابه‌جا شده یا دیگر در دسترس نباشند.";
