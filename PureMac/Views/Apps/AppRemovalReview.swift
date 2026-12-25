@@ -29,7 +29,7 @@ private struct AppRemovalSheet: View {
 
     private var groups: [(outcome: AppRemovalOutcome, files: [AppRemovalFile])] {
         let buckets = Dictionary(grouping: review.visibleFiles, by: \.outcome)
-        let order: [AppRemovalOutcome] = [.ready, .needsAdmin, .needsAccess, .failed, .restoreUnverified, .blocked, .changed, .missing, .trashed, .restored, .deleted]
+        let order: [AppRemovalOutcome] = [.ready, .removeDownload, .needsAdmin, .needsAccess, .failed, .restoreUnverified, .blocked, .changed, .missing, .trashed, .keptInCloud, .restored, .deleted]
         return order.compactMap {
             guard let files = buckets[$0] else { return nil }
             return ($0, files)
@@ -76,12 +76,12 @@ private struct AppRemovalSheet: View {
                     Button(role: review.stage == .permanent ? .destructive : nil) {
                         Task { await state.performAppRemovalReview() }
                     } label: {
-                        Text(review.stage == .permanent ? LocalizedStringKey("Delete Permanently") : LocalizedStringKey("Move to Trash"))
+                        confirmLabel
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(review.stage == .permanent ? Color.red : Color.accentColor)
                     .accessibilityIdentifier("appRemoval.confirm")
-                    .disabled(!review.visibleFiles.contains { $0.outcome == .ready || $0.outcome == .needsAdmin })
+                    .disabled(review.pendingFiles.isEmpty)
                 }
             }
             .controlSize(.regular)
@@ -92,6 +92,18 @@ private struct AppRemovalSheet: View {
         .disabled(state.isRemovingAppFiles)
         .interactiveDismissDisabled(state.isRemovingAppFiles)
         .frame(width: 560)
+    }
+
+    private var removesDownloads: Bool { review.pendingFiles.contains { $0.outcome == .removeDownload } }
+    private var removesOnlyDownloads: Bool {
+        removesDownloads && review.pendingFiles.allSatisfy { $0.outcome == .removeDownload }
+    }
+
+    @ViewBuilder private var confirmLabel: some View {
+        if review.stage == .permanent { Text("Delete Permanently") }
+        else if removesOnlyDownloads { Text("Remove Local Copy Only") }
+        else if removesDownloads { Text("Remove Selected (\(review.pendingFiles.count))") }
+        else { Text("Move to Trash") }
     }
 
     private struct ListRevision: Hashable {
@@ -186,6 +198,12 @@ private struct AppRemovalSheet: View {
             }
             if review.stage == .permanent {
                 Text("These items could not be moved to the Trash. Deleting them with administrator access cannot be undone.")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if removesDownloads {
+                Text(removesOnlyDownloads
+                     ? "Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them."
+                     : "Files in iCloud stay in iCloud, and only their copies on this Mac are removed. Other files move to Trash.")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }

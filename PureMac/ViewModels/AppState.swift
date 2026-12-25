@@ -143,6 +143,7 @@ final class AppState: ObservableObject {
     private var scheduleActivationObserver: AnyCancellable?
     private let scanEngine: ScanEngine
     private let cleaningEngine: CleaningEngine
+    private let cloudFiles: CloudFiles
     let scanCategories: [CleaningCategory]
     let cleanupHomeDirectory: URL
     private let locationsProvider: () -> Locations
@@ -183,12 +184,14 @@ final class AppState: ObservableObject {
         scanCategories: [CleaningCategory] = CleaningCategory.scannable,
         locationsProvider: @escaping () -> Locations = Locations.init,
         appFileScanner: @escaping AppFileScanner = AppState.defaultAppFileScanner,
-        appFileTrasher: AppFileTrasher? = nil
+        appFileTrasher: AppFileTrasher? = nil,
+        cloudFiles: CloudFiles = .live
     ) {
         self.scheduler = scheduler ?? SchedulerService()
         cleanupHomeDirectory = XcodeBuildMCPDerivedDataSupport.canonicalHomeDirectory(homeDirectory)
-        self.scanEngine = ScanEngine(homeDirectory: cleanupHomeDirectory)
-        self.cleaningEngine = CleaningEngine(homeDirectory: cleanupHomeDirectory)
+        self.cloudFiles = cloudFiles
+        self.scanEngine = ScanEngine(homeDirectory: cleanupHomeDirectory, cloudFiles: cloudFiles)
+        self.cleaningEngine = CleaningEngine(homeDirectory: cleanupHomeDirectory, cloudFiles: cloudFiles)
         self.scanCategories = scanCategories.filter(CleaningCategory.scannable.contains)
         self.locationsProvider = locationsProvider
         self.appFileScanner = appFileScanner
@@ -314,6 +317,14 @@ final class AppState: ObservableObject {
             if file.outcome == .ready {
                 file.outcome = file.disposition(source: source, exclusions: exclusions)
             }
+            if file.outcome == .ready {
+                switch cloudFiles.storage(url) {
+                case .local?: break
+                case .downloaded?: file.outcome = .removeDownload
+                case .cloudOnly?: file.outcome = .keptInCloud
+                case nil: file.outcome = .blocked
+                }
+            }
             return file
         }
         appRemovalReview = AppRemovalReview(source: source, files: files)
@@ -349,14 +360,16 @@ final class AppState: ObservableObject {
             })
         } else {
             let trasher = appFileTrasher
-            let targets = review.files.filter { $0.outcome == .ready }
+            let targets = review.pendingFiles
+            let cloudFiles = cloudFiles
             let hasFullDiskAccess = FullDiskAccessManager.shared.hasFullDiskAccess
             let home = cleanupHomeDirectory
             updates = await Task.detached(priority: .userInitiated) {
                 let exclusions = CleanupExclusions.paths()
                 return Dictionary(uniqueKeysWithValues: targets.map { file in
                     let updated = Self.trashReviewedFile(file, source: review.source, exclusions: exclusions,
-                                                         hasFullDiskAccess: hasFullDiskAccess, home: home, trasher: trasher)
+                                                         hasFullDiskAccess: hasFullDiskAccess, home: home, trasher: trasher,
+                                                         cloudFiles: cloudFiles)
                     return (file.url, updated)
                 })
             }.value
@@ -372,7 +385,8 @@ final class AppState: ObservableObject {
         receipt.stage = .receipt
         appRemovalReview = receipt
         let gone = Set(updates.values.compactMap { file in
-            [.trashed, .deleted, .missing].contains(file.outcome) ? file.url : nil
+            [.trashed, .deleted, .missing].contains(file.outcome)
+                || (file.outcome == .keptInCloud && file.recoveryError == nil) ? file.url : nil
         })
         guard !gone.isEmpty else { return }
         switch review.source {
@@ -387,11 +401,27 @@ final class AppState: ObservableObject {
 
     private nonisolated static func trashReviewedFile(
         _ file: AppRemovalFile, source: AppRemovalSource, exclusions: [String],
-        hasFullDiskAccess: Bool, home: URL, trasher: AppFileTrasher?
+        hasFullDiskAccess: Bool, home: URL, trasher: AppFileTrasher?, cloudFiles: CloudFiles
     ) -> AppRemovalFile {
         var updated = file
         updated.outcome = file.disposition(source: source, exclusions: exclusions)
         guard updated.outcome == .ready else { return updated }
+        // Read again: the file can join or leave iCloud while the review is open.
+        guard cloudFiles.storage(file.url) == (file.outcome == .removeDownload ? .downloaded : .local) else {
+            updated.outcome = .changed
+            return updated
+        }
+        if file.outcome == .removeDownload {
+            do {
+                updated.recoveryError = try cloudFiles.removeDownload(file.url).note
+                updated.outcome = .keptInCloud
+            } catch {
+                Logger.shared.log("Remove local copy failed: \(file.url.path): \(error)", level: .warning)
+                updated.outcome = .failed
+                updated.recoveryError = error.localizedDescription
+            }
+            return updated
+        }
         do {
             let move: (trashURL: URL?, recovery: TrackedTrashMove?)
             if let trasher {
@@ -683,7 +713,7 @@ final class AppState: ObservableObject {
     // MARK: - Selection
 
     func isCleanupItemAvailable(_ item: CleanableItem) -> Bool {
-        !invalidatedCleanupIDs.contains(item.id)
+        cleanupRowSelection.isAvailable(item)
     }
 
     var cleanupRowSelection: CleanupRowSelection {
@@ -1014,7 +1044,7 @@ final class AppState: ObservableObject {
                 deselectedItems.formUnion(changed)
             }
             let completedIDs = Set(receipt.rows.filter {
-                [.removed, .trashed, .completed, .missing].contains($0.disposition)
+                [.removed, .keptInCloud, .trashed, .completed, .missing].contains($0.disposition)
             }.map(\.id))
             selectedCleanupItems.subtract(completedIDs)
             deselectedItems.subtract(completedIDs)

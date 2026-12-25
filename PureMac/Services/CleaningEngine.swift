@@ -7,11 +7,14 @@ actor CleaningEngine {
     private let homeDirectory: URL
     private let binaryThinner = BinaryThinner()
     private let devTools: DevToolCacheEnvironment
+    private let cloudFiles: CloudFiles
 
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        devToolEnvironment: DevToolCacheEnvironment = .live
+        devToolEnvironment: DevToolCacheEnvironment = .live,
+        cloudFiles: CloudFiles = .live
     ) {
+        self.cloudFiles = cloudFiles
         self.homeDirectory = XcodeBuildMCPDerivedDataSupport.canonicalHomeDirectory(homeDirectory)
         self.devTools = devToolEnvironment
     }
@@ -123,13 +126,46 @@ actor CleaningEngine {
             result.cleanedPaths.insert(item.path)
             result.receiptRows = [.init(item: item, disposition: .missing)]
         } else if current == .unreadable || expected == .unreadable || current != expected {
-            let detail = current == .unreadable || expected == .unreadable
-                ? String(localized: "Could not verify this item.")
-                : String(localized: "Changed since review. Scan again to review this item.")
-            result.skippedPaths.insert(item.path)
-            result.receiptRows = [.init(item: item, disposition: .skipped, detail: detail, requiresRescan: true)]
+            return changedResult(for: item, unreadable: current == .unreadable || expected == .unreadable)
         } else {
             return nil
+        }
+        return result
+    }
+
+    private func changedResult(for item: CleanableItem, unreadable: Bool) -> CleaningResult {
+        let detail = unreadable
+            ? String(localized: "Could not verify this item.")
+            : String(localized: "Changed since review. Scan again to review this item.")
+        var result = CleaningResult()
+        result.skippedPaths.insert(item.path)
+        result.receiptRows = [.init(item: item, disposition: .skipped, detail: detail, requiresRescan: true)]
+        return result
+    }
+
+    /// Handles an item that is in iCloud. nil means it is only on this Mac and
+    /// may be deleted. The state read now decides, so an item that joined iCloud
+    /// after the scan is never deleted, and a failure leaves it as it was.
+    private func resultUnlessLocal(_ item: CleanableItem) -> CleaningResult? {
+        guard CleaningCategory.inUserFolders.contains(item.category) else { return nil }
+        let url = URL(fileURLWithPath: item.path)
+        let storage = cloudFiles.storage(url)
+        guard storage == item.storage, storage != .cloudOnly else {
+            return changedResult(for: item, unreadable: storage == nil)
+        }
+        if storage == .local { return nil }
+        var result = CleaningResult()
+        do {
+            let removed = try cloudFiles.removeDownload(url)
+            result.freedSpace = removed.freed
+            result.itemsCleaned = 1
+            result.cleanedPaths.insert(item.path)
+            result.receiptRows = [.init(item: item, disposition: .keptInCloud, bytes: removed.freed, detail: removed.note)]
+        } catch {
+            let detail = error.localizedDescription
+            Logger.shared.log("Remove local copy failed: \(item.path): \(error)", level: .warning)
+            result.skippedPaths.insert(item.path)
+            result.receiptRows = [.init(item: item, disposition: .skipped, detail: detail)]
         }
         return result
     }
@@ -227,6 +263,7 @@ actor CleaningEngine {
                 result.receiptRows = [.init(item: item, disposition: .missing)]
                 return result
             }
+            if !hasUnexpectedSymlink(in: item.path), let kept = resultUnlessLocal(item) { return kept }
             let cargoOutcome = await cargoClean(item)
             result.freedSpace += cargoOutcome.freed
             if cargoOutcome.cleaned {
@@ -339,8 +376,11 @@ actor CleaningEngine {
                                                 trashPath: move.trashURL?.path, recovery: move.recovery))
             } else {
                 if let change = checkedIdentityResult(for: item) { return change }
+                if let kept = resultUnlessLocal(item) { return kept }
+                // With "Measure actual disk usage" off, item.size is the full size.
+                let freed = item.category == .largeFiles ? FileAllocation(at: itemURL)?.bytes : nil
                 try fileManager.removeItem(at: itemURL)
-                result.freedSpace += item.size
+                result.freedSpace += freed ?? item.size
             }
             result.itemsCleaned += 1
             result.cleanedPaths.insert(item.path)
@@ -448,6 +488,12 @@ actor CleaningEngine {
                 result.errors.append("Administrator cleanup is unavailable for AI app data: \(item.name)")
                 return nil
             }
+            // Read again: the batch can take long enough for a file to join iCloud.
+            guard item.storage == .local,
+                  item.category != .largeFiles || cloudFiles.storage(URL(fileURLWithPath: item.path)) == .local else {
+                result.errors.append("Administrator cleanup is unavailable for iCloud files: \(item.name)")
+                return nil
+            }
             guard item.category != .nodeModules, item.category != .rustTargets else {
                 result.errors.append("Administrator cleanup is unavailable for project folders: \(item.name)")
                 return nil
@@ -527,6 +573,7 @@ actor CleaningEngine {
     func isEligibleForReviewedDeletion(_ file: AppRemovalFile, source: AppRemovalSource) -> Bool {
         let resolved = file.url.resolvingSymlinksInPath().path
         guard file.disposition(source: source, exclusions: CleanupExclusions.paths()) == .ready,
+              cloudFiles.storage(file.url) == .local,
               !hasUnexpectedSymlink(in: file.url.path),
               !FileProtection.isProtectedFromDeletion(path: resolved),
               !XcodeBuildMCPDerivedDataSupport.isManagedDerivedDataPath(resolved, homeDirectory: homeDirectory)

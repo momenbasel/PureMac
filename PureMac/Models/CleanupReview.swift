@@ -96,7 +96,7 @@ struct CleanupRowSelection {
     let unavailable: Set<UUID>
 
     func isAvailable(_ item: CleanableItem) -> Bool {
-        !unavailable.contains(item.id)
+        item.storage != .cloudOnly && !unavailable.contains(item.id)
     }
 
     func isSelected(_ item: CleanableItem) -> Bool {
@@ -273,10 +273,11 @@ struct CleanupSelection: Identifiable {
 }
 
 enum CleanupOperation: CaseIterable, Hashable {
-    case trash, delete, docker, cargo, simulator, managedCache, managedAction
+    case removeDownload, trash, delete, docker, cargo, simulator, managedCache, managedAction
 
     init(_ item: CleanableItem, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        if item.simctlRuntimeIdentifier != nil { self = .simulator }
+        if item.storage != .local { self = .removeDownload }
+        else if item.simctlRuntimeIdentifier != nil { self = .simulator }
         else if item.category == .dockerCache && item.path.isEmpty { self = .docker }
         else if item.category == .rustTargets { self = .cargo }
         else if item.category == .devToolCaches,
@@ -289,6 +290,7 @@ enum CleanupOperation: CaseIterable, Hashable {
 
     var title: String {
         switch self {
+        case .removeDownload: return String(localized: "iCloud · Remove local copy only")
         case .delete: return String(localized: "Permanent · Delete files")
         case .trash: return String(localized: "Move to Trash")
         case .docker: return String(format: String(localized: "Permanent · %@"), "docker system prune -f")
@@ -301,11 +303,12 @@ enum CleanupOperation: CaseIterable, Hashable {
 }
 
 enum CleanupDisposition: String {
-    case removed, trashed, restored, completed, missing, skipped, protected, failed
+    case removed, keptInCloud, trashed, restored, completed, missing, skipped, protected, failed
 
     var title: String {
         switch self {
         case .removed: return String(localized: "Removed")
+        case .keptInCloud: return String(localized: "Kept in iCloud only")
         case .trashed: return String(localized: "Moved to Trash")
         case .restored: return String(localized: "Restored")
         case .completed: return String(localized: "Action completed")
@@ -334,7 +337,7 @@ struct CleanupReceipt {
 
     var rows: [Row]
     var removedBytes: Int64 {
-        rows.filter { $0.disposition == .removed || $0.disposition == .completed }.reduce(0) { $0 + $1.bytes }
+        rows.filter { [.removed, .keptInCloud, .completed].contains($0.disposition) }.reduce(0) { $0 + $1.bytes }
     }
     var trashedBytes: Int64 {
         rows.filter { $0.disposition == .trashed || $0.disposition == .restored }.reduce(0) { $0 + $1.bytes }
@@ -351,6 +354,8 @@ enum AppRemovalSource: Equatable, Sendable {
 
 enum AppRemovalOutcome: String, Sendable {
     case ready = "Move to Trash"
+    case removeDownload = "iCloud · Remove local copy only"
+    case keptInCloud = "Kept in iCloud only"
     case trashed = "Moved to Trash"
     case restored = "Put back"
     case restoreUnverified = "Restore unverified"
@@ -404,6 +409,11 @@ struct AppRemovalReview: Identifiable, Sendable {
     }
     private(set) var contentGeneration = UUID()
     var stage = Stage.trash
+
+    /// Files the confirm button acts on.
+    var pendingFiles: [AppRemovalFile] {
+        visibleFiles.filter { [.ready, .removeDownload, .needsAdmin].contains($0.outcome) }
+    }
 
     var visibleFiles: [AppRemovalFile] {
         stage == .permanent ? files.filter { $0.outcome == .needsAdmin } : files

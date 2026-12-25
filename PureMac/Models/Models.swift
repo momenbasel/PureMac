@@ -128,6 +128,11 @@ enum CleaningCategory: String, CaseIterable, Identifiable, Codable {
     static var appModifying: Set<CleaningCategory> {
         [.universalBinaries, .languageFiles]
     }
+
+    /// Categories that find items in the user's own folders, such as Documents,
+    /// which can be in iCloud. The others only delete under
+    /// `CleaningEngine.allowedDeletionRoots`, which iCloud does not sync.
+    static let inUserFolders: Set<CleaningCategory> = [.largeFiles, .rustTargets, .nodeModules]
 }
 
 // MARK: - Scan State
@@ -168,6 +173,7 @@ struct CleanableItem: Identifiable, Hashable {
     /// skip them.
     var selectOnlyByHand: Bool = false
     var reviewedIdentity: CleanupFileIdentity?
+    var storage: FileStorage = .local
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)

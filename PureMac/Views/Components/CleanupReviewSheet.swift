@@ -46,13 +46,14 @@ struct CleanupReviewSheet: View {
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("cleanup.review.cancel")
-                Button(role: .destructive, action: confirm) {
-                    if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
+                Button(role: keepsEverything(operations) ? nil : .destructive, action: confirm) {
+                    if keepsEverything(operations) { Text("Remove Local Copy Only") }
+                    else if operations.count == 1, operations[.delete] != nil { Text("Delete Permanently") }
                     else if operations.count == 1, operations[.trash] != nil { Text("Move to Trash") }
                     else { Text("Remove Selected (\(selection.items.count))") }
                 }
                     .buttonStyle(.borderedProminent)
-                    .tint(.red)
+                    .tint(keepsEverything(operations) ? .accentColor : .red)
                     .disabled(selection.items.isEmpty || appState.scanState.isActive)
                     .accessibilityIdentifier("cleanup.review.confirm")
             }
@@ -64,8 +65,16 @@ struct CleanupReviewSheet: View {
         .onDisappear { appState.showCleanConfirmation = false }
     }
 
+    private func keepsEverything(_ operations: [CleanupOperation: [CleanableItem]]) -> Bool {
+        operations.count == 1 && operations[.removeDownload] != nil
+    }
+
     @ViewBuilder private func explanation(for operations: [CleanupOperation: [CleanableItem]]) -> some View {
-        if operations.count == 1, operations[.delete] != nil {
+        if keepsEverything(operations) {
+            Text("Only the copies on this Mac are removed. The files stay in iCloud and download again when you open them.")
+        } else if operations[.removeDownload] != nil {
+            Text("Items marked iCloud stay in iCloud, and only their copies on this Mac are removed. Items marked Permanent cannot be undone.")
+        } else if operations.count == 1, operations[.delete] != nil {
             Text("This will permanently delete the selected files. This cannot be undone.")
         } else if operations.count == 1, operations[.trash] != nil {
             Text("You can recover these items until the Trash is emptied.")
@@ -104,6 +113,9 @@ struct CleanupReviewSheet: View {
                     }
                 } header: {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        if operation == .removeDownload {
+                            Image(systemName: "icloud").accessibilityHidden(true)
+                        }
                         Text(operation.title)
                             .font(.headline)
                             .accessibilityAddTraits(.isHeader)
@@ -260,6 +272,53 @@ struct CleanupReceiptView: View {
             }
         }
         .buttonStyle(.link)
+    }
+}
+
+/// How many selected items are in iCloud, and what cleanup does to them.
+struct LocalCopySummary: View {
+    let count: Int
+    let bytes: Int64
+
+    var body: some View {
+        Label("Remove local copy only: \(count) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))", systemImage: "icloud")
+            .font(.caption.weight(.medium).monospacedDigit())
+            .foregroundStyle(Color.accentColor)
+    }
+}
+
+/// Says which copy the size of an iCloud item is about.
+struct CleanupSizeNote: View {
+    let item: CleanableItem
+
+    var body: some View {
+        if item.storage != .local {
+            Text(item.storage == .downloaded ? "On this Mac" : "In iCloud")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+}
+
+struct CleanupItemNote: View {
+    let item: CleanableItem
+    let available: Bool
+
+    private var text: LocalizedStringKey? {
+        if item.storage == .cloudOnly { return "Only in iCloud. There is no copy on this Mac to remove." }
+        if !available { return "Changed since review. Scan again to review this item." }
+        if item.storage == .downloaded { return "In iCloud. Cleanup removes only the copy on this Mac." }
+        return nil
+    }
+
+    var body: some View {
+        if let text {
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
