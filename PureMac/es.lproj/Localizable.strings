@@ -1229,3 +1229,9 @@
 "Battery" = "Batería";
 "Icon only" = "Solo icono";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "Desde el último análisis";
+"Change" = "Cambio";
+"First seen" = "Nuevo";
+"Changes only" = "Solo cambios";
+"No longer listed" = "Ya no aparecen";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "Estas rutas aparecían en el análisis anterior. Puede que se hayan movido o que ya no estén accesibles.";

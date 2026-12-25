@@ -1229,3 +1229,9 @@
 "Battery" = "البطارية";
 "Icon only" = "الأيقونة فقط";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "منذ آخر فحص";
+"Change" = "التغيّر";
+"First seen" = "ظهر لأول مرة";
+"Changes only" = "التغييرات فقط";
+"No longer listed" = "لم تعد مدرجة";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "ظهرت هذه المسارات في الفحص السابق. ربما نُقلت أو تعذّر الوصول إليها.";

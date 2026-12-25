@@ -1228,3 +1228,9 @@
 "Battery" = "电池";
 "Icon only" = "仅图标";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "自上次扫描以来";
+"Change" = "变化";
+"First seen" = "首次发现";
+"Changes only" = "仅显示变化";
+"No longer listed" = "不再列出";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "这些路径曾出现在上次扫描中。它们可能已被移动或无法访问。";

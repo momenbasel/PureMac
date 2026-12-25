@@ -1229,3 +1229,9 @@
 "Battery" = "Μπαταρία";
 "Icon only" = "Μόνο εικονίδιο";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "Από την τελευταία σάρωση";
+"Change" = "Μεταβολή";
+"First seen" = "Πρώτη εμφάνιση";
+"Changes only" = "Μόνο αλλαγές";
+"No longer listed" = "Δεν εμφανίζονται πλέον";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "Αυτές οι διαδρομές εμφανίστηκαν στην προηγούμενη σάρωση. Ενδέχεται να μετακινήθηκαν ή να μην είναι πλέον προσβάσιμες.";

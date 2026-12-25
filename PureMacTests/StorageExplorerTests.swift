@@ -18,6 +18,71 @@ final class StorageExplorerTests: XCTestCase {
         temporaryRoot = nil
     }
 
+    func testComparisonSummarizesMeasurementsWithoutInferringDeletion() throws {
+        func entry(_ name: String, _ size: Int64) -> StorageEntry {
+            StorageEntry(url: temporaryRoot.appendingPathComponent(name), kind: .file, allocatedSize: size,
+                         fileCount: 1, directoryCount: 0, inaccessibleCount: 0, skippedCount: 0)
+        }
+        func scan(_ entries: [StorageEntry], skipped: Int = 0, root: URL? = nil) -> StorageScanResult {
+            StorageScanResult(rootURL: root ?? temporaryRoot, entries: entries,
+                              totalAllocatedSize: entries.reduce(0) { $0 + $1.allocatedSize },
+                              fileCount: entries.count, directoryCount: 0, inaccessibleCount: 0, skippedCount: skipped)
+        }
+        let before = scan([entry("grew", 4), entry("shrank", 8), entry("stable", 9), entry("missing", 20)])
+        let after = scan([entry("grew", 25), entry("shrank", 3), entry("stable", 9), entry("empty", 0)], skipped: 1)
+        let comparison = try XCTUnwrap(StorageComparison(previous: before, current: after))
+        XCTAssertEqual(comparison.netChange, -4)
+        XCTAssertTrue(comparison.isPartial)
+        XCTAssertEqual(comparison.changes, [entry("grew", 0).url: 21, entry("shrank", 0).url: -5, entry("empty", 0).url: 0])
+        XCTAssertEqual(comparison.firstSeen, [entry("empty", 0).url])
+        XCTAssertEqual(comparison.missing, [entry("missing", 20)])
+        XCTAssertTrue(try XCTUnwrap(StorageComparison(previous: after, current: before)).isPartial)
+        XCTAssertNil(StorageComparison(previous: before, current: scan([], root: temporaryRoot.appendingPathComponent("other"))))
+    }
+
+    @MainActor
+    func testChangesAreScopedToSuccessfulRescansAndSurviveNavigation() async throws {
+        let model = SpaceExplorerViewModel()
+        let stable = temporaryRoot.appendingPathComponent("Notes")
+        try Data("unchanged".utf8).write(to: stable)
+        model.inspect(temporaryRoot)
+        await model.scanTask?.value
+        XCTAssertNil(model.comparison)
+        let nested = temporaryRoot.appendingPathComponent("Downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        model.rescan()
+        model.cancel()
+        await model.scanTask?.value
+        model.rescan()
+        await model.scanTask?.value
+        let result = try XCTUnwrap(model.result)
+        let entry = try XCTUnwrap(result.entries.first { $0.name == "Downloads" })
+        let original = try XCTUnwrap(result.entries.first { $0.name == "Notes" })
+        XCTAssertEqual(model.comparison?.firstSeen, [entry.url])
+        model.changesOnly = true
+        XCTAssertEqual(model.filteredEntries, [entry])
+        model.nameFilter = "notes"
+        XCTAssertTrue(model.filteredEntries.isEmpty)
+        model.nameFilter = "down"
+        model.open(entry)
+        await model.scanTask?.value
+        XCTAssertNil(model.comparison)
+        XCTAssertFalse(model.changesOnly)
+        model.goBack()
+        XCTAssertTrue(model.changesOnly)
+        XCTAssertEqual(model.nameFilter, "down")
+        XCTAssertEqual(model.filteredEntries, [entry])
+        model.select(original)
+        XCTAssertFalse(model.changesOnly)
+        XCTAssertTrue(model.nameFilter.isEmpty)
+        model.rescan()
+        await model.scanTask?.value
+        XCTAssertTrue(try XCTUnwrap(model.comparison).changes.isEmpty)
+        model.inspect(nested)
+        await model.scanTask?.value
+        XCTAssertNil(model.comparison)
+    }
+
     @MainActor
     func testBackRestoresParentAndRescanRefreshesTheSnapshot() async throws {
         let nested = temporaryRoot.appendingPathComponent("Nested", isDirectory: true)

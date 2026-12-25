@@ -1229,3 +1229,9 @@
 "Battery" = "Battery";
 "Icon only" = "Icon only";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "Since last scan";
+"Change" = "Change";
+"First seen" = "First seen";
+"Changes only" = "Changes only";
+"No longer listed" = "No longer listed";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "These paths appeared in the previous scan. They may have moved or become inaccessible.";

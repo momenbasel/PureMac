@@ -16,6 +16,12 @@ final class SpaceExplorerViewModel: ObservableObject {
     @Published private(set) var progress: StorageScanProgress?
     @Published private(set) var currentURL: URL?
     @Published fileprivate(set) var selectedEntry: URL?
+    @Published private(set) var comparison: StorageComparison?
+    @Published var changesOnly = false {
+        didSet {
+            if oldValue != changesOnly { scrollAnchor = nil }
+        }
+    }
     @Published var nameFilter = "" {
         didSet {
             if oldValue != nameFilter { scrollAnchor = nil }
@@ -29,6 +35,8 @@ final class SpaceExplorerViewModel: ObservableObject {
         let selectedEntry: URL
         let scrollAnchor: URL?
         let nameFilter: String
+        let comparison: StorageComparison?
+        let changesOnly: Bool
     }
 
     private var history: [HistoryEntry] = []
@@ -36,6 +44,7 @@ final class SpaceExplorerViewModel: ObservableObject {
     private let explorer: StorageExplorer
     private(set) var scanTask: Task<Void, Never>?
     private var scanID = UUID()
+    private var baseline: StorageScanResult?
 
     init(explorer: StorageExplorer = StorageExplorer()) {
         self.explorer = explorer
@@ -48,8 +57,11 @@ final class SpaceExplorerViewModel: ObservableObject {
     var filteredEntries: [StorageEntry] {
         guard let result else { return [] }
         let query = trimmedFilter
-        guard !query.isEmpty else { return result.entries }
-        return result.entries.filter { $0.name.localizedStandardContains(query) }
+        if query.isEmpty && !changesOnly { return result.entries }
+        return result.entries.filter { entry in
+            (!changesOnly || comparison?.changes[entry.url] != nil)
+                && (query.isEmpty || entry.name.localizedStandardContains(query))
+        }
     }
 
     var canGoBack: Bool { !history.isEmpty }
@@ -85,7 +97,8 @@ final class SpaceExplorerViewModel: ObservableObject {
     func open(_ entry: StorageEntry) {
         guard entry.isDirectory, let result, result.entries.contains(entry) else { return }
         history.append(HistoryEntry(result: result, selectedEntry: entry.url,
-                                    scrollAnchor: scrollAnchor, nameFilter: nameFilter))
+                                    scrollAnchor: scrollAnchor, nameFilter: nameFilter,
+                                    comparison: comparison, changesOnly: changesOnly))
         if history.count > 12 { history.removeFirst() }
         nameFilter = ""
         selectedEntry = nil
@@ -97,6 +110,7 @@ final class SpaceExplorerViewModel: ObservableObject {
         guard result?.entries.contains(entry) == true else { return }
         let query = trimmedFilter
         if !query.isEmpty && !entry.name.localizedStandardContains(query) { nameFilter = "" }
+        if comparison?.changes[entry.url] == nil { changesOnly = false }
         selectedEntry = entry.url
     }
 
@@ -104,6 +118,9 @@ final class SpaceExplorerViewModel: ObservableObject {
         guard let previous = history.popLast() else { return }
         cancel()
         currentURL = previous.result.rootURL
+        baseline = nil
+        comparison = previous.comparison
+        changesOnly = previous.changesOnly
         nameFilter = previous.nameFilter
         selectedEntry = previous.selectedEntry
         scrollAnchor = previous.scrollAnchor
@@ -118,7 +135,7 @@ final class SpaceExplorerViewModel: ObservableObject {
 
     func rescan() {
         guard let url = currentURL else { return }
-        startScan(at: url)
+        startScan(at: url, refreshing: true)
     }
 
     func cancel() {
@@ -133,8 +150,15 @@ final class SpaceExplorerViewModel: ObservableObject {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    private func startScan(at url: URL) {
+    private func startScan(at url: URL, refreshing: Bool = false) {
         scanTask?.cancel()
+        if refreshing {
+            baseline = result ?? baseline
+        } else {
+            baseline = nil
+            changesOnly = false
+        }
+        comparison = nil
         let id = UUID()
         scanID = id
         currentURL = url
@@ -158,6 +182,13 @@ final class SpaceExplorerViewModel: ObservableObject {
                     }
                 }
                 guard self.scanID == id, !Task.isCancelled else { return }
+                if let baseline {
+                    let comparison = await explorer.compare(result, with: baseline)
+                    guard self.scanID == id, !Task.isCancelled else { return }
+                    self.comparison = comparison
+                    self.baseline = nil
+                }
+                if self.comparison == nil { self.changesOnly = false }
                 if let selected = self.selectedEntry, !result.entries.contains(where: { $0.url == selected }) {
                     self.selectedEntry = nil
                 }
@@ -181,6 +212,7 @@ struct SpaceExplorerView: View {
     @ObservedObject var model: SpaceExplorerViewModel
     @FocusState private var filterFocused: Bool
     @State private var chartDestination: URL?
+    @State private var showingMissing = false
     let findDuplicates: (URL) -> Void
     var canFindDuplicates: Bool
 
@@ -398,17 +430,23 @@ struct SpaceExplorerView: View {
                     model.select(entry)
                     chartDestination = entry.url
                 }
+                if let comparison = model.comparison {
+                    comparisonBar(comparison)
+                }
                 Divider()
                 HStack(spacing: 10) {
                     HStack(spacing: 8) {
                         Text("Name")
-                        if !model.nameFilter.isEmpty {
+                        if !model.nameFilter.isEmpty || model.changesOnly {
                             Text("\(entries.count) of \(result.entries.count) items shown")
                                 .font(.caption)
                                 .lineLimit(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    if model.comparison != nil {
+                        Text("Change").frame(width: 104, alignment: .trailing)
+                    }
                     Text("Size").frame(width: 80, alignment: .trailing)
                     Text(verbatim: "%").frame(width: 56, alignment: .trailing)
                         .accessibilityLabel("Share of scanned space")
@@ -428,6 +466,12 @@ struct SpaceExplorerView: View {
                         if result.entries.isEmpty {
                             Text("This folder is empty or its contents were excluded from the scan.")
                                 .foregroundStyle(.secondary)
+                        } else {
+                            Button("Clear filters") {
+                                model.nameFilter = ""
+                                model.changesOnly = false
+                            }
+                            .buttonStyle(.link)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -436,6 +480,7 @@ struct SpaceExplorerView: View {
                         ForEach(entries) { entry in
                             StorageEntryRow(
                                 entry: entry, totalSize: result.totalAllocatedSize,
+                                comparison: model.comparison,
                                 onOpen: { model.open(entry) },
                                 onReveal: { model.reveal(entry.url) },
                                 onFindDuplicates: canFindDuplicates ? { findDuplicates(entry.url) } : nil
@@ -475,11 +520,81 @@ struct SpaceExplorerView: View {
                 }
                 chartDestination = nil
             }
+            .onChange(of: model.changesOnly) { _ in
+                if let first = entries.first { reader.scrollTo(first.url, anchor: .top) }
+            }
             .onChange(of: model.nameFilter) { _ in
                 if filterFocused, let first = entries.first { reader.scrollTo(first.url, anchor: .top) }
             }
         }
         .id(result.rootURL)
+    }
+
+    private func comparisonBar(_ comparison: StorageComparison) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Text("Since last scan")
+                Text(verbatim: Self.delta(comparison.netChange))
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                if comparison.isPartial {
+                    Label("Partial results", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            if !comparison.missing.isEmpty {
+                Button {
+                    showingMissing.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("No longer listed")
+                        Text(comparison.missing.count, format: .number).monospacedDigit()
+                        Image(systemName: "chevron.down").imageScale(.small)
+                    }
+                }
+                .buttonStyle(.link)
+                .popover(isPresented: $showingMissing) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("No longer listed").font(.headline)
+                        Text("These paths appeared in the previous scan. They may have moved or become inaccessible.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                        ScrollView {
+                            LazyVStack(spacing: 8) {
+                                ForEach(comparison.missing) { entry in
+                                    HStack {
+                                        Text(verbatim: entry.name)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .help(entry.url.path)
+                                        Spacer()
+                                        Text(Self.format(entry.allocatedSize)).monospacedDigit()
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 220)
+                    }
+                    .padding(16)
+                    .frame(width: 370)
+                }
+            }
+            Toggle("Changes only", isOn: $model.changesOnly)
+                .toggleStyle(.checkbox)
+                .disabled(model.result?.entries.isEmpty == true)
+                .accessibilityIdentifier("storage.changesOnly")
+        }
+        .font(.callout)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+
+    fileprivate static func delta(_ bytes: Int64) -> String {
+        if bytes == 0 { return ByteCountFormatter.string(fromByteCount: 0, countStyle: .file) }
+        return (bytes > 0 ? "+" : "−") + format(abs(bytes))
     }
 
     private func storageSummary(
@@ -564,6 +679,7 @@ private struct VisibleStorageRows: PreferenceKey {
 private struct StorageEntryRow: View {
     let entry: StorageEntry
     let totalSize: Int64
+    let comparison: StorageComparison?
     let onOpen: () -> Void
     let onReveal: () -> Void
     let onFindDuplicates: (() -> Void)?
@@ -577,6 +693,22 @@ private struct StorageEntryRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 nameColumn.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let comparison {
+                Group {
+                    if comparison.firstSeen.contains(entry.url) {
+                        Text("First seen").foregroundStyle(Color.accentColor)
+                    } else if let delta = comparison.changes[entry.url] {
+                        Text(verbatim: SpaceExplorerView.delta(delta))
+                            .fontWeight(.medium)
+                    } else {
+                        Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                .font(.callout)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(width: 104, alignment: .trailing)
             }
             Text(Self.format(entry.allocatedSize))
                 .frame(width: 80, alignment: .trailing)

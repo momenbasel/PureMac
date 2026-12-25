@@ -1229,3 +1229,9 @@
 "Battery" = "バッテリー";
 "Icon only" = "アイコンのみ";
 "CPU + °C" = "CPU + °C";
+"Since last scan" = "前回のスキャンから";
+"Change" = "変化量";
+"First seen" = "初検出";
+"Changes only" = "変更のみ";
+"No longer listed" = "一覧から消えた項目";
+"These paths appeared in the previous scan. They may have moved or become inaccessible." = "前回のスキャンに含まれていたパスです。移動したか、アクセスできなくなった可能性があります。";
