@@ -96,6 +96,8 @@ actor ScanEngine {
             return scanRustTargets()
         case .nodeModules:
             return scanNodeModules()
+        case .projectBuilds:
+            return scanProjectBuilds()
         case .universalBinaries:
             return scanUniversalBinaries()
         case .languageFiles:
@@ -971,6 +973,14 @@ actor ScanEngine {
         return CategoryResult(category: .nodeModules, items: items, totalSize: totalSize)
     }
 
+    /// Build and cache folders that `ProjectArtifacts` recognizes. Opt-in like
+    /// node_modules.
+    private func scanProjectBuilds() -> CategoryResult {
+        let items = projectArtifactItems(for: .projectBuilds)
+        let totalSize = items.reduce(0) { $0 + $1.size }
+        return CategoryResult(category: .projectBuilds, items: items, totalSize: totalSize)
+    }
+
     /// Top-level home folders that never hold source projects. ~/Library is
     /// the big one: app containers and caches there are other categories'
     /// business, and iCloud Drive lives under it.
@@ -1010,12 +1020,27 @@ actor ScanEngine {
             errorHandler: { _, _ in true }
         ) else { return [:] }
 
-        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: []]
+        var found: [CleaningCategory: [CleanableItem]] = [.rustTargets: [], .nodeModules: [], .projectBuilds: []]
+        var hiddenBuilds: Set<String> = []
         for case let url as URL in enumerator {
             if Task.isCancelled { return nil }
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isDirectory == true, values.isSymbolicLink != true else { continue }
+                  values.isSymbolicLink != true else { continue }
             let name = url.lastPathComponent
+            guard values.isDirectory == true else {
+                // The walk never yields a hidden folder; the manifest beside
+                // it is what leads there.
+                for folder in ProjectArtifacts.hiddenFoldersByManifest[name] ?? [] {
+                    let path = ([home] + url.pathComponents.suffix(enumerator.level).dropLast() + [folder])
+                        .joined(separator: "/")
+                    if hiddenBuilds.insert(path).inserted,
+                       let tool = ProjectArtifacts.tool(forFolder: path, home: home),
+                       let item = projectArtifactItem(at: path, category: .projectBuilds, tool: tool) {
+                        found[.projectBuilds, default: []].append(item)
+                    }
+                }
+                continue
+            }
             if enumerator.level == 1, Self.projectSearchExcludedTopLevel.contains(name) {
                 enumerator.skipDescendants()
                 continue
@@ -1025,34 +1050,59 @@ actor ScanEngine {
             // fail the home-prefix checks shared with CleaningEngine.
             let path = ([home] + url.pathComponents.suffix(enumerator.level)).joined(separator: "/")
             report(path)
+            var tool: String?
             let category: CleaningCategory?
             switch name {
             case "node_modules":
                 category = Self.isNodeModulesDirectory(path, home: home) ? .nodeModules : nil
             case "target":
-                category = Self.isRustTargetDirectory(path, home: home) ? .rustTargets : nil
-            default:
-                if enumerator.level >= Self.projectSearchMaxDepth {
-                    enumerator.skipDescendants()
+                if Self.isRustTargetDirectory(path, home: home) {
+                    category = .rustTargets
+                } else {
+                    tool = ProjectArtifacts.tool(forFolder: path, home: home)
+                    category = tool == nil ? nil : .projectBuilds
                 }
-                continue
+            default:
+                // A folder no tool claims may be source, so the walk goes on.
+                tool = ProjectArtifacts.tool(forFolder: path, home: home)
+                guard tool != nil else {
+                    if enumerator.level >= Self.projectSearchMaxDepth {
+                        enumerator.skipDescendants()
+                    }
+                    continue
+                }
+                category = .projectBuilds
             }
             enumerator.skipDescendants()
-            guard let category else { continue }
-            // Hidden entries matter here: pnpm keeps the whole payload in
-            // node_modules/.pnpm and cargo writes .fingerprint dirs.
-            let size = directorySize(path: path, includeHidden: true)
-            guard size > 1024 else { continue }
-            found[category, default: []].append(CleanableItem(
-                name: Self.projectDisplayName(forArtifactAt: path, home: home),
-                path: path,
-                size: size,
-                category: category,
-                isSelected: false,
-                lastModified: fileModDate(path: path)
-            ))
+            guard let category, let item = projectArtifactItem(at: path, category: category, tool: tool) else { continue }
+            found[category, default: []].append(item)
         }
         return found.mapValues { items in items.sorted { $0.size > $1.size } }
+    }
+
+    private func projectArtifactItem(at path: String, category: CleaningCategory, tool: String?) -> CleanableItem? {
+        // A build folder's own date misses deeper writes and moves when
+        // Finder writes a .DS_Store, so date it by its newest file.
+        let datesByContents = category == .projectBuilds
+        var newestFile: Date?
+        // Hidden entries matter here: pnpm keeps the whole payload in
+        // node_modules/.pnpm and cargo writes .fingerprint dirs.
+        let size = directorySize(path: path, includeHidden: true) { url in
+            guard datesByContents, url.lastPathComponent != ".DS_Store",
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+                  values.isRegularFile == true, let date = values.contentModificationDate else { return }
+            newestFile = max(date, newestFile ?? date)
+        }
+        guard size > 1024 else { return nil }
+        let project = Self.projectDisplayName(forArtifactAt: path, home: home)
+        return CleanableItem(
+            name: tool.map { "\($0) · \(project)" } ?? project,
+            path: path,
+            size: size,
+            category: category,
+            isSelected: false,
+            lastModified: newestFile ?? fileModDate(path: path)
+        )
     }
 
     /// "~/code/app" for /Users/me/code/app/node_modules, so two projects that
@@ -1087,7 +1137,7 @@ actor ScanEngine {
         return isRegularFile(project + "/package.json")
     }
 
-    nonisolated private static func isProjectArtifactPath(_ path: String, named name: String, home: String) -> Bool {
+    nonisolated static func isProjectArtifactPath(_ path: String, named name: String, home: String) -> Bool {
         guard path.hasPrefix("/"),
               !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               path == (path as NSString).standardizingPath,
@@ -1106,7 +1156,7 @@ actor ScanEngine {
         return type != .typeSymbolicLink
     }
 
-    nonisolated private static func isRegularFile(_ path: String) -> Bool {
+    nonisolated static func isRegularFile(_ path: String) -> Bool {
         let type = (try? FileManager.default.attributesOfItem(atPath: path)[.type]) as? FileAttributeType
         return type == .typeRegular
     }
@@ -1346,9 +1396,14 @@ actor ScanEngine {
         (path as NSString).standardizingPath
     }
 
-    private func directorySize(path: String, includeHidden: Bool = false) -> Int64 {
+    private func directorySize(
+        path: String,
+        includeHidden: Bool = false,
+        onEntry: (URL) -> Void = { _ in }
+    ) -> Int64 {
         FileSizeCalculator.directorySize(of: URL(fileURLWithPath: path), includeHidden: includeHidden) {
             report($0.path)
+            onEntry($0)
         }
     }
 

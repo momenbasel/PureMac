@@ -283,7 +283,8 @@ enum CleanupOperation: CaseIterable, Hashable {
                 let root = DevToolCaches.root(forPath: item.path, home: homeDirectory.path),
                 [.goCleanCache, .goCleanModcache, .uvCacheClean].contains(root.removal) { self = .managedCache }
         else if item.isActionItem || CleaningCategory.appModifying.contains(item.category) { self = .managedAction }
-        else if XcodeBuildMCPDerivedDataSupport.isManagedDerivedDataPath(item.path, homeDirectory: homeDirectory) { self = .trash }
+        else if XcodeBuildMCPDerivedDataSupport.isManagedDerivedDataPath(item.path, homeDirectory: homeDirectory)
+                    || (item.category == .projectBuilds && ProjectArtifacts.movesToTrash(item.path)) { self = .trash }
         else { self = .delete }
     }
 

@@ -1069,6 +1069,8 @@
 "Node Modules" = "Node Modules";
 "Rust project target folders, cleaned with cargo clean" = "Rust project target folders, cleaned with cargo clean";
 "node_modules folders in your projects" = "node_modules folders in your projects";
+"Project Builds" = "Project Builds";
+"Build and cache folders in your projects" = "Build and cache folders in your projects";
 "Select All Copies" = "Select All Copies";
 "Dev Tool Caches" = "Dev Tool Caches";
 "Package, build, and download caches of developer tools" = "Package, build, and download caches of developer tools";

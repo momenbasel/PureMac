@@ -1069,6 +1069,8 @@
 "Node Modules" = "Модулі Node";
 "Rust project target folders, cleaned with cargo clean" = "Теки target проєктів Rust, очищуються через cargo clean";
 "node_modules folders in your projects" = "Теки node_modules у ваших проєктах";
+"Project Builds" = "Збірки проєктів";
+"Build and cache folders in your projects" = "Теки збірки та кешу у ваших проєктах";
 "Select All Copies" = "Вибрати всі копії";
 "Dev Tool Caches" = "Кеші інструментів розробника";
 "Package, build, and download caches of developer tools" = "Кеші пакетів, збірок і завантажень інструментів розробника";
