@@ -164,3 +164,124 @@ enum SimulatorRuntimeSupport {
         }
     }
 }
+
+enum SimulatorResetSupport {
+    struct DeviceList: Decodable {
+        let devices: [String: [Device]]
+    }
+
+    struct Device: Decodable {
+        let udid: String
+        let name: String
+        let state: String
+        let isAvailable: Bool
+        let dataPath: String?
+        let dataPathSize: Int64?
+
+        var id: UUID? { UUID(uuidString: udid) }
+        var canReset: Bool { isAvailable && (state == "Shutdown" || state == "Booted") }
+        var dataSize: Int64? {
+            if let dataPathSize, dataPathSize >= 0 { return dataPathSize }
+            // Some Xcode versions omit the size, including immediately after erase.
+            guard let dataPath, dataPath.hasPrefix("/"), let id else { return nil }
+            let url = URL(fileURLWithPath: dataPath)
+            guard url.lastPathComponent == "data",
+                  UUID(uuidString: url.deletingLastPathComponent().lastPathComponent) == id else { return nil }
+            return FileSizeCalculator.removalSize(of: url)
+        }
+    }
+
+    typealias Runner = (_ arguments: [String], _ timeout: TimeInterval) async throws -> BrewProcessOutput
+
+    static func runSimctl(_ arguments: [String], _ timeout: TimeInterval) async throws -> BrewProcessOutput {
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SDKROOT")
+        return try await BrewProcessRunner.run(
+            executableURL: URL(fileURLWithPath: SimulatorRuntimeSupport.xcrunPath),
+            arguments: ["simctl"] + arguments,
+            timeout: timeout,
+            environment: environment
+        )
+    }
+
+    static func listDevices(run: Runner = runSimctl) async throws -> DeviceList {
+        let output = try await run(["list", "devices", "available", "-j"], 20)
+        guard output.status == 0 else { throw await commandError("list devices", output: output) }
+        return try JSONDecoder().decode(DeviceList.self, from: output.stdout)
+    }
+
+    static func makeCleanableItems(from list: DeviceList) -> [CleanableItem] {
+        list.devices.flatMap { runtime, devices -> [CleanableItem] in
+            let prefix = "com.apple.CoreSimulator.SimRuntime."
+            let displayRuntime = runtime.hasPrefix(prefix)
+                ? runtime.dropFirst(prefix.count).split(separator: "-", maxSplits: 1)
+                    .map { $0.replacingOccurrences(of: "-", with: ".") }.joined(separator: " ")
+                : runtime
+            return devices.compactMap { device in
+                guard device.canReset, let id = device.id else { return nil }
+                return CleanableItem(
+                    name: device.state == "Booted"
+                        ? String(localized: "Reset \(device.name) (\(displayRuntime), running)")
+                        : String(localized: "Reset \(device.name) (\(displayRuntime))"),
+                    path: CleanableItem.simctlResetPathPrefix + id.uuidString,
+                    size: device.dataSize ?? 0,
+                    category: .xcodeJunk,
+                    isSelected: false,
+                    lastModified: nil,
+                    selectOnlyByHand: true
+                )
+            }
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    static func erase(id: UUID, run: Runner = runSimctl) async throws -> Int64 {
+        var device = try await resetTarget(id: id, run: run)
+        if device.state == "Booted" {
+            try Task.checkCancellation()
+            let shutdown = try await run(["shutdown", id.uuidString], 60)
+            guard shutdown.status == 0 else { throw await commandError("shutdown \(id)", output: shutdown) }
+            device = try await resetTarget(id: id, run: run)
+        }
+        guard device.state == "Shutdown" else { throw ResetError.notShutDown }
+        let sizeBefore = device.dataSize
+        try Task.checkCancellation()
+        let output = try await run(["erase", id.uuidString], 120)
+        guard output.status == 0 else { throw await commandError("erase \(id)", output: output) }
+
+        // simctl doesn't report reclaimed bytes. Only credit the observed
+        // reduction in device data; the installed runtime isn't touched.
+        guard let sizeBefore,
+              let after = try? await listDevices(run: run),
+              let sizeAfter = after.devices.values.joined().first(where: { $0.id == id })?.dataSize else { return 0 }
+        return max(0, sizeBefore - sizeAfter)
+    }
+
+    private static func resetTarget(id: UUID, run: Runner) async throws -> Device {
+        let list = try await listDevices(run: run)
+        guard let device = list.devices.values.joined().first(where: { $0.id == id }), device.canReset else {
+            throw ResetError.unavailable
+        }
+        return device
+    }
+
+    private enum ResetError: LocalizedError {
+        case notShutDown, unavailable, commandFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .notShutDown:
+                return String(localized: "The simulator did not shut down. Its contents were not erased.")
+            case .unavailable:
+                return String(localized: "The simulator is unavailable or changing state. Scan again before resetting it.")
+            case .commandFailed:
+                return String(localized: "Simulator command failed. Open Xcode to check the simulator, then try again.")
+            }
+        }
+    }
+
+    @MainActor private static func commandError(_ command: String, output: BrewProcessOutput) -> Error {
+        let detail = String(decoding: output.stderr.isEmpty ? output.stdout : output.stderr, as: UTF8.self)
+        Logger.shared.log("simctl \(command) exited \(output.status): \(detail)", level: .warning)
+        return ResetError.commandFailed
+    }
+}

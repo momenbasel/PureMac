@@ -154,6 +154,7 @@ struct CleanableItem: Identifiable, Hashable {
     /// rather than a filesystem unlink. The UUID after the colon is the
     /// runtime disk-image identifier from `simctl runtime list`.
     static let simctlRuntimePathPrefix = "simctl-runtime:"
+    static let simctlResetPathPrefix = "simctl-reset:"
 
     let id = UUID()
     let name: String
@@ -173,10 +174,17 @@ struct CleanableItem: Identifiable, Hashable {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
     }
 
-    /// True for action-only items (Docker prune, simctl runtimes) that have
+    /// True for action-only items (Docker prune, simctl operations) that have
     /// no real filesystem path to reveal in Finder.
     var isActionItem: Bool {
-        path.isEmpty || path.hasPrefix(Self.simctlRuntimePathPrefix)
+        path.isEmpty || path.hasPrefix(Self.simctlRuntimePathPrefix) || isSimulatorReset
+    }
+
+    var isSimulatorReset: Bool { path.hasPrefix(Self.simctlResetPathPrefix) }
+
+    var simulatorResetID: UUID? {
+        guard isSimulatorReset else { return nil }
+        return UUID(uuidString: String(path.dropFirst(Self.simctlResetPathPrefix.count)))
     }
 
     var simctlRuntimeIdentifier: String? {
