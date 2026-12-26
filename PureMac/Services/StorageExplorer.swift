@@ -236,92 +236,106 @@ actor StorageExplorer {
         context: inout ScanContext,
         progress: ProgressHandler?
     ) throws -> StorageEntry? {
-        let topPath = topURL.path
+        // macOS lists "/.nofollow" as "/.nofollow/", with the slash.
+        let listedPath = topURL.path
+        let topPath = listedPath.count > 1 && listedPath.hasSuffix("/") ? String(listedPath.dropLast()) : listedPath
         var stack = [topPath]
         var entryMeasure = EntryMeasure()
         var topKind: StorageEntry.Kind?
+        let topDevice = FileAllocation(path: topPath)?.device
 
         while let path = stack.popLast() {
-            try Task.checkCancellation()
+            // Foundation hands back autoreleased objects for every folder. Without
+            // a pool they stay in memory until the whole scan ends.
+            try autoreleasepool {
+                try Task.checkCancellation()
 
-            // One lstat gives the type, size, and the dataless flag. Symbolic
-            // links, sockets, and devices fall through to "skipped" below.
-            guard let metadata = FileAllocation(path: path) else {
-                context.inaccessibleCount += 1
-                entryMeasure.inaccessibleCount += 1
-                continue
-            }
-            // Online-only items carry the dataless flag on macOS 14 and
-            // later, for iCloud Drive and File Provider apps alike.
-            if metadata.isDataless || (metadata.isRegularFile && Self.isICloudStub(path)) {
-                context.skippedCount += 1
-                entryMeasure.skippedCount += 1
-                continue
-            }
-
-            if metadata.isDirectory {
-                // The iCloud keys cost about 45 µs an item, so only folders
-                // read them. Files only have their size on disk read.
-                let values: URLResourceValues
-                do {
-                    values = try URL(fileURLWithPath: path, isDirectory: true)
-                        .resourceValues(forKeys: Self.folderKeys)
-                } catch {
+                // One lstat gives the type, size, and the dataless flag. Symbolic
+                // links, sockets, and devices fall through to "skipped" below.
+                guard let metadata = FileAllocation(path: path) else {
                     context.inaccessibleCount += 1
                     entryMeasure.inaccessibleCount += 1
-                    continue
+                    return
                 }
-                if Self.isUnavailableCloudItem(values) {
+                // Online-only items carry the dataless flag on macOS 14 and
+                // later, for iCloud Drive and File Provider apps alike.
+                if metadata.isDataless || (metadata.isRegularFile && Self.isICloudStub(path)) {
                     context.skippedCount += 1
                     entryMeasure.skippedCount += 1
-                    continue
+                    return
                 }
-                if path == topPath {
-                    topKind = values.isPackage == true ? .package : .directory
-                }
-                context.allocatedSize += metadata.bytes
-                context.directoryCount += 1
-                entryMeasure.allocatedSize += metadata.bytes
-                entryMeasure.directoryCount += 1
 
-                do {
-                    let names = try FileManager.default.contentsOfDirectory(atPath: path)
-                    let prefix = path.hasSuffix("/") ? path : path + "/"
-                    stack.append(contentsOf: names.map { prefix + $0 })
-                } catch {
-                    context.inaccessibleCount += 1
-                    entryMeasure.inaccessibleCount += 1
-                }
-            } else if metadata.isRegularFile {
-                if path == topPath {
-                    topKind = .file
-                }
-                if let bytes = context.ledger.additionalBytes(for: metadata) {
-                    context.allocatedSize += bytes
-                    entryMeasure.allocatedSize += bytes
-                    context.fileCount += 1
-                    entryMeasure.fileCount += 1
+                if metadata.isDirectory {
+                    // Another path to files counted elsewhere, or another disk
+                    // mounted inside this one.
+                    if Self.isSecondPath(path, top: topPath) || metadata.device != topDevice {
+                        context.skippedCount += 1
+                        entryMeasure.skippedCount += 1
+                        return
+                    }
+                    // The iCloud keys cost about 45 µs an item, so only folders
+                    // read them. Files only have their size on disk read.
+                    let values: URLResourceValues
+                    do {
+                        values = try URL(fileURLWithPath: path, isDirectory: true)
+                            .resourceValues(forKeys: Self.folderKeys)
+                    } catch {
+                        context.inaccessibleCount += 1
+                        entryMeasure.inaccessibleCount += 1
+                        return
+                    }
+                    if Self.isUnavailableCloudItem(values) {
+                        context.skippedCount += 1
+                        entryMeasure.skippedCount += 1
+                        return
+                    }
+                    if path == topPath {
+                        topKind = values.isPackage == true ? .package : .directory
+                    }
+                    context.allocatedSize += metadata.bytes
+                    context.directoryCount += 1
+                    entryMeasure.allocatedSize += metadata.bytes
+                    entryMeasure.directoryCount += 1
+
+                    do {
+                        let names = try FileManager.default.contentsOfDirectory(atPath: path)
+                        let prefix = path.hasSuffix("/") ? path : path + "/"
+                        stack.append(contentsOf: names.map { prefix + $0 })
+                    } catch {
+                        context.inaccessibleCount += 1
+                        entryMeasure.inaccessibleCount += 1
+                    }
+                } else if metadata.isRegularFile {
+                    if path == topPath {
+                        topKind = .file
+                    }
+                    if let bytes = context.ledger.additionalBytes(for: metadata) {
+                        context.allocatedSize += bytes
+                        entryMeasure.allocatedSize += bytes
+                        context.fileCount += 1
+                        entryMeasure.fileCount += 1
+                    } else {
+                        context.skippedCount += 1
+                        entryMeasure.skippedCount += 1
+                    }
                 } else {
                     context.skippedCount += 1
                     entryMeasure.skippedCount += 1
                 }
-            } else {
-                context.skippedCount += 1
-                entryMeasure.skippedCount += 1
-            }
 
-            let scannedCount = context.fileCount + context.directoryCount
-            if scannedCount > 0 && scannedCount.isMultiple(of: 64) {
-                progress?(
-                    StorageScanProgress(
-                        rootURL: rootURL,
-                        currentURL: URL(fileURLWithPath: path),
-                        allocatedSize: context.allocatedSize,
-                        scannedItemCount: scannedCount,
-                        inaccessibleCount: context.inaccessibleCount,
-                        skippedCount: context.skippedCount
+                let scannedCount = context.fileCount + context.directoryCount
+                if scannedCount > 0 && scannedCount.isMultiple(of: 64) {
+                    progress?(
+                        StorageScanProgress(
+                            rootURL: rootURL,
+                            currentURL: URL(fileURLWithPath: path),
+                            allocatedSize: context.allocatedSize,
+                            scannedItemCount: scannedCount,
+                            inaccessibleCount: context.inaccessibleCount,
+                            skippedCount: context.skippedCount
+                        )
                     )
-                )
+                }
             }
         }
 
@@ -335,6 +349,18 @@ actor StorageExplorer {
             inaccessibleCount: entryMeasure.inaccessibleCount,
             skippedCount: entryMeasure.skippedCount
         )
+    }
+
+    /// macOS shows the startup disk under several paths. "/.nofollow" and
+    /// "/.resolve" lead back to "/", "/.vol" reaches files by number, and
+    /// "/System/Volumes/Data" holds what "/Users", "/Applications", and
+    /// "/Library" already show. Walking them counts every file again.
+    static func isSecondPath(_ path: String, top: String) -> Bool {
+        switch path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path {
+        case "/.nofollow", "/.resolve", "/.vol": return true
+        case "/System/Volumes/Data": return path != top
+        default: return false
+        }
     }
 
     /// Before macOS 14, iCloud Drive kept online-only files as hidden
