@@ -8,6 +8,9 @@ struct InstalledApp: Identifiable, Hashable {
     let path: URL
     let icon: NSImage
     let size: Int64
+    var totalSize: Int64?
+    var didMeasureTotal = false
+    var totalSortValue: Int64 { totalSize ?? -1 }
 
     var formattedSize: String {
         ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
