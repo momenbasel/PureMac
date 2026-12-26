@@ -1,0 +1,8 @@
+/* macOS permission prompts */
+"NSAppleEventsUsageDescription" = "PureMac이 Finder에서 파일 위치를 표시하려면 Apple 이벤트를 사용해야 합니다.";
+"NSDesktopFolderUsageDescription" = "PureMac이 불필요한 파일과 잔여 파일을 찾으려면 데스크탑에 접근해야 합니다.";
+"NSDocumentsFolderUsageDescription" = "PureMac이 불필요한 파일과 잔여 파일을 찾으려면 문서 폴더에 접근해야 합니다.";
+"NSDownloadsFolderUsageDescription" = "PureMac이 불필요한 파일과 잔여 파일을 찾으려면 다운로드 폴더에 접근해야 합니다.";
+"NSRemovableVolumesUsageDescription" = "PureMac이 불필요한 파일을 찾으려면 이동식 볼륨에 접근해야 합니다.";
+"NSSystemAdministrationUsageDescription" = "PureMac이 캐시를 정리하고 앱을 완전히 제거하려면 시스템 관리 권한이 필요합니다.";
+"NSHumanReadableCopyright" = "Copyright 2026. MIT License.";
