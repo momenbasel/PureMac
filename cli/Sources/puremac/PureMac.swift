@@ -14,7 +14,7 @@ struct PureMac: ParsableCommand {
         Use --help on any command for script-friendly options.
         """,
         version: puremacVersion,
-        subcommands: [Clean.self, Purge.self, Analyze.self, Optimize.self, Ignore.self, Config.self]
+        subcommands: [Clean.self, Sessions.self, Purge.self, Analyze.self, Optimize.self, Ignore.self, Config.self]
     )
 
     func run() throws {
