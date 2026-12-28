@@ -48,16 +48,12 @@ struct CloudFiles: Sendable {
     var removeDownload: @Sendable (URL) throws -> RemovedDownload
 
     static let live = CloudFiles(
-        storage: { url in
-            guard let allocation = FileAllocation(at: url) else { return nil }
-            if allocation.isDataless { return .cloudOnly }
-            return storage(isUbiquitous: values(of: url, for: [.isUbiquitousItemKey])?.isUbiquitousItem,
-                           syncProvider: syncProvider(of: url))
-        },
+        storage: { storage(of: $0) },
         removeDownload: { url in
             // macOS refuses to evict a file that is not uploaded, but only says
             // "The file couldn't be saved."
-            guard values(of: url, for: [.ubiquitousItemIsUploadedKey])?.ubiquitousItemIsUploaded == true else {
+            guard let metadata = try? values(of: url, for: [.ubiquitousItemIsUploadedKey]),
+                  metadata.ubiquitousItemIsUploaded == true else {
                 throw Failure.notUploaded
             }
             let before = bytesOnDisk(url)
@@ -69,6 +65,17 @@ struct CloudFiles: Sendable {
             return RemovedDownload(freed: max(0, before - left), left: isFolder ? left : 0)
         }
     )
+
+    static func storage(
+        of url: URL,
+        readValues: (URL, Set<URLResourceKey>) throws -> URLResourceValues = values
+    ) -> FileStorage? {
+        guard let allocation = FileAllocation(at: url) else { return nil }
+        if allocation.isDataless { return .cloudOnly }
+        // Only a successful read can tell us that the key is absent.
+        guard let metadata = try? readValues(url, [.isUbiquitousItemKey]) else { return nil }
+        return storage(isUbiquitous: metadata.isUbiquitousItem, syncProvider: syncProvider(of: url))
+    }
 
     /// macOS answers true for a file in iCloud, false for one in a synced folder
     /// but left out of syncing, and nil outside synced folders. A nil inside a
@@ -117,7 +124,7 @@ struct CloudFiles: Sendable {
     }
 
     /// A URL caches the values it has read, so each read starts from a new one.
-    private static func values(of url: URL, for keys: Set<URLResourceKey>) -> URLResourceValues? {
-        try? URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
+    private static func values(of url: URL, for keys: Set<URLResourceKey>) throws -> URLResourceValues {
+        try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
     }
 }

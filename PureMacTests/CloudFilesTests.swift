@@ -74,6 +74,12 @@ final class CloudFilesTests: XCTestCase {
         XCTAssertNil(CloudFiles.live.storage(documents.appendingPathComponent("missing.bin")))
     }
 
+    func testStorageDistinguishesFailedReadsFromMissingICloudKeys() throws {
+        let file = try makeFile("plain.bin")
+        XCTAssertNil(CloudFiles.storage(of: file) { _, _ in throw CocoaError(.fileReadUnknown) })
+        XCTAssertEqual(CloudFiles.storage(of: file) { _, _ in URLResourceValues() }, .local)
+    }
+
     func testMissingICloudAnswerIsLocalOnlyOutsideSyncedFolders() {
         let iCloud = "com.apple.CloudDocs.iCloudDriveFileProvider/1234"
         XCTAssertEqual(CloudFiles.storage(isUbiquitous: nil, syncProvider: nil), .local)
@@ -203,6 +209,30 @@ final class CloudFilesTests: XCTestCase {
         XCTAssertEqual(result.receiptRows.first?.detail, CloudFiles.Failure.notUploaded.errorDescription)
         XCTAssertTrue(result.requiresAdmin.isEmpty)
         XCTAssertEqual(result.freedSpace, 0)
+    }
+
+    func testFailedICloudReadOnRecheckKeepsLocalFile() async throws {
+        let file = try makeFile("local.bin")
+        let scan = await ScanEngine(homeDirectory: home).scanCategory(.largeFiles)
+        let item = try XCTUnwrap(scan.items.first)
+        XCTAssertEqual(item.storage, .local)
+        let cloud = CloudFiles(
+            storage: { url in
+                CloudFiles.storage(of: url) { _, _ in throw CocoaError(.fileReadUnknown) }
+            },
+            removeDownload: { _ in
+                XCTFail("Tried to remove a download without verifying iCloud storage")
+                return .init(freed: 0)
+            }
+        )
+
+        let result = await CleaningEngine(homeDirectory: home, cloudFiles: cloud)
+            .cleanItems(CleanupSelection(items: [item]).items) { _ in }
+
+        XCTAssertTrue(files.fileExists(atPath: file.path))
+        XCTAssertEqual(result.receiptRows.map(\.disposition), [.skipped])
+        XCTAssertEqual(result.receiptRows.first?.requiresRescan, true)
+        XCTAssertTrue(result.requiresAdmin.isEmpty)
     }
 
     func testFileWhoseStorageChangedAfterTheScanIsKept() async throws {
