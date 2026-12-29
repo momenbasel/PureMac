@@ -3,7 +3,6 @@
 > PureMac is a free, native, open-source Mac utility for cleanup, app management, storage exploration, duplicate detection, and system checks.
 
 ## Product
-- Current stable GUI release verified 24 October 2026: 3.1.0.
 - macOS 13 Ventura or later. Universal Apple Silicon and Intel binary.
 - Developer ID signed, Apple-notarized. MIT license, no paid feature tier.
 - Smart Care scans cleanup categories with progress, cancellation, filters, exclusions, and manual confirmation.
@@ -25,7 +24,7 @@ No telemetry, analytics, or crash reporting. Local scans and cleanup work offlin
 
 ## Install
 - GUI: `brew install --cask puremac`
-- Signed DMG: https://github.com/momenbasel/PureMac/releases/latest
+- Latest app release, signed DMG and release notes: https://github.com/momenbasel/PureMac/releases/latest
 - CLI: `brew install momenbasel/tap/puremac-cli`
 - If Homebrew requires tap trust: run `brew tap momenbasel/tap`, then `brew trust --tap momenbasel/tap`, then repeat the CLI install command.
 - CLI cleanup is permanent; preview with `puremac clean dev --dry-run`.
