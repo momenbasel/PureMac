@@ -4,12 +4,13 @@ struct OrphanListView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedOrphans: Set<URL> = []
     @State private var didScan = false
+    @State private var sortOrder: CleanupSortOrder = .largest
     /// Orphan sizes computed off the main thread. Orphans are exactly the large
     /// leftovers (multi-GB Caches/Containers/Application Support), and their
     /// size is a recursive directory walk — calling it from `body` would re-walk
     /// every realized row on each selection toggle and beachball the UI. We walk
     /// once off-main per result set and rows read the cached value.
-    @State private var sizeCache: [URL: Int64] = [:]
+    @State private var metadata: [URL: (size: Int64?, modified: Date?)] = [:]
     @Environment(\.interfaceMotionEnabled) private var motionEnabled
 
     var body: some View {
@@ -34,13 +35,18 @@ struct OrphanListView: View {
                     Spacer()
                     Text("\(appState.orphanedFiles.count) files")
                         .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Picker("Sort", selection: $sortOrder) {
+                        ForEach(CleanupSortOrder.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    }
+                    .frame(maxWidth: 185)
+                    .controlSize(.small)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 Divider()
                 List {
-                    ForEach(appState.orphanedFiles, id: \.self) { fileURL in
-                        FileRow(fileURL: fileURL, isSelected: orphanBinding(for: fileURL), fileSize: sizeCache[fileURL],
+                    ForEach(sortedOrphans, id: \.self) { fileURL in
+                        FileRow(fileURL: fileURL, isSelected: orphanBinding(for: fileURL), fileSize: metadata[fileURL]?.size,
                                 onRemove: { appState.reviewSelectedLeftovers([fileURL]) },
                                 onReveal: { revealInFinder(fileURL) })
                             .contextMenu {
@@ -62,17 +68,18 @@ struct OrphanListView: View {
         .navigationTitle("Leftovers")
         .task(id: appState.orphanedFiles) {
             let urls = appState.orphanedFiles
-            let task = Task.detached(priority: .utility) { () -> [URL: Int64] in
-                var sizes: [URL: Int64] = [:]
+            let task = Task.detached(priority: .utility) {
+                var values: [URL: (size: Int64?, modified: Date?)] = [:]
                 for url in urls {
                     guard !Task.isCancelled else { break }
-                    sizes[url] = FileSizeCalculator.size(of: url)
+                    let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    values[url] = (FileSizeCalculator.size(of: url), modified)
                 }
-                return sizes
+                return values
             }
-            let sizes = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+            let values = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
             guard !Task.isCancelled else { return }
-            sizeCache = sizes
+            metadata = values
         }
         .toolbar {
             ToolbarItem {
@@ -92,14 +99,33 @@ struct OrphanListView: View {
         }
     }
 
+    private var sortedOrphans: [URL] {
+        let order = sortOrder
+        let values = metadata
+        return appState.orphanedFiles.sorted { lhs, rhs in
+            let left = values[lhs], right = values[rhs]
+            switch order {
+            case .largest where left?.size != right?.size:
+                return (left?.size ?? -1) > (right?.size ?? -1)
+            case .smallest where left?.size != right?.size:
+                return (left?.size ?? .max) < (right?.size ?? .max)
+            case .oldest where left?.modified != right?.modified:
+                return (left?.modified ?? .distantFuture) < (right?.modified ?? .distantFuture)
+            default:
+                let comparison = lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent)
+                return comparison == .orderedSame ? lhs.path < rhs.path : comparison == .orderedAscending
+            }
+        }
+    }
+
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("\(selectedOrphans.count) of \(appState.orphanedFiles.count) selected")
                     .font(.subheadline).monospacedDigit()
                 Spacer()
-                if !selectedOrphans.isEmpty && selectedOrphans.allSatisfy({ sizeCache[$0] != nil }) {
-                    Text(ByteCountFormatter.string(fromByteCount: selectedOrphans.reduce(Int64(0)) { $0 + (sizeCache[$1] ?? 0) }, countStyle: .file))
+                if !selectedOrphans.isEmpty && selectedOrphans.allSatisfy({ metadata[$0]?.size != nil }) {
+                    Text(ByteCountFormatter.string(fromByteCount: selectedOrphans.reduce(Int64(0)) { $0 + (metadata[$1]?.size ?? 0) }, countStyle: .file))
                         .font(.subheadline.monospacedDigit())
                 }
             }
