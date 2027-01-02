@@ -275,7 +275,7 @@ actor DeviceBackupService {
         POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
 
-    private func failure(_ message: String, _ url: URL) -> NSError {
-        NSError(domain: "DeviceBackupService", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(message): \(url.path)"])
+    private func failure(_ message: String.LocalizationValue, _ url: URL) -> NSError {
+        NSError(domain: "DeviceBackupService", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(String(localized: message, table: "AppleFeatures")): \(url.path)"])
     }
 }

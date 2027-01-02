@@ -18,13 +18,36 @@ final class AppleFeatureCatalogTests: XCTestCase {
     }
 
     func testCurrentMacOSUsesSeparateControlsAndCurrentRestrictionNames() throws {
-        let features = AppleFeatureCatalog.features(for: version(27))
+        let englishURL = try XCTUnwrap(Bundle.main.url(forResource: "en", withExtension: "lproj"))
+        let english = try XCTUnwrap(Bundle(url: englishURL))
+        let features = AppleFeatureCatalog.features(for: version(27), bundle: english)
         let intelligence = try XCTUnwrap(features.first { $0.id == "intelligence" })
         XCTAssertTrue(intelligence.steps.contains("separate"))
         XCTAssertFalse(intelligence.steps.contains("turn off Apple Intelligence"))
         XCTAssertTrue(features.first { $0.id == "extensions" }!.steps.contains("Set Extensions to Blocked"))
         XCTAssertTrue(features.first { $0.id == "images" }!.steps.contains("Enable All Restrictions"))
         XCTAssertTrue(features.first { $0.id == "images" }!.steps.contains("Blocked"))
+    }
+
+    func testFeatureSearchContentIsLocalizedOnBothSidesOfTheVersionBoundary() throws {
+        let resources = try XCTUnwrap(Bundle.main.resourceURL)
+        let english = try XCTUnwrap(Bundle(url: resources.appendingPathComponent("en.lproj")))
+        let bundle = try XCTUnwrap(Bundle(url: resources.appendingPathComponent("ko.lproj")))
+        for major in [26, 27] {
+            let source = AppleFeatureCatalog.features(for: version(major), bundle: english)
+            let translated = AppleFeatureCatalog.features(for: version(major), bundle: bundle)
+            XCTAssertEqual(translated.map(\.id), source.map(\.id))
+            for (feature, original) in zip(translated, source) {
+                let context = "ko, macOS \(major), \(feature.id)"
+                XCTAssertNotEqual(feature.summary, original.summary, context)
+                XCTAssertNotEqual(feature.steps, original.steps, context)
+                if !["siri", "intelligence"].contains(feature.id) {
+                    XCTAssertNotEqual(feature.title, original.title, context)
+                }
+                XCTAssertEqual(feature.destination, original.destination, context)
+                XCTAssertEqual(feature.guide, original.guide, context)
+            }
+        }
     }
 
     func testCatalogHasUniqueIDsAndOnlyOfficialSupportLinks() {
