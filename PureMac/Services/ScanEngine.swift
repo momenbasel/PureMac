@@ -83,7 +83,7 @@ actor ScanEngine {
         case .purgeableSpace:
             return scanPurgeableSpace()
         case .xcodeJunk:
-            return scanXcodeJunk()
+            return await scanXcodeJunk()
         case .brewCache:
             return await scanBrewCache()
         case .nodeCache:
@@ -451,7 +451,7 @@ actor ScanEngine {
         return CategoryResult(category: .purgeableSpace, items: items, totalSize: totalSize)
     }
 
-    private func scanXcodeJunk() -> CategoryResult {
+    private func scanXcodeJunk() async -> CategoryResult {
         var items: [CleanableItem] = []
 
         let xcodePaths = [
@@ -513,6 +513,14 @@ actor ScanEngine {
         // Runtime downloads are always opt-in because restoring one requires
         // downloading multiple gigabytes again.
         items.append(contentsOf: scanSimulatorRuntimes())
+        if !Task.isCancelled, SimulatorRuntimeSupport.isXcrunAvailable() {
+            do {
+                let devices = try await SimulatorResetSupport.listDevices()
+                items.append(contentsOf: SimulatorResetSupport.makeCleanableItems(from: devices))
+            } catch {
+                await Logger.shared.log("Could not list simulator devices: \(error.localizedDescription)", level: .info)
+            }
+        }
 
         let totalSize = items.reduce(0) { $0 + $1.size }
         return CategoryResult(category: .xcodeJunk, items: items, totalSize: totalSize)

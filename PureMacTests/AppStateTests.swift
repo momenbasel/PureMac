@@ -435,6 +435,23 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.totalItemCount, 3)
     }
 
+    func testSimulatorResetCanBeSelectedIndividuallyButNeverByBulkOrSchedule() throws {
+        let state = AppState(performStartupTasks: false)
+        let device = SimulatorResetSupport.Device(udid: UUID().uuidString, name: "Fixture",
+            state: "Shutdown", isAvailable: true, dataPath: nil, dataPathSize: 1_000)
+        let item = try XCTUnwrap(SimulatorResetSupport.makeCleanableItems(from: .init(devices: ["iOS": [device]])).first)
+        state.categoryResults[.xcodeJunk] = .init(category: .xcodeJunk, items: [item], totalSize: item.size)
+        state.scanState = .completed
+
+        XCTAssertFalse(state.isItemSelected(item))
+        state.setSelection(true, for: [item])
+        XCTAssertFalse(state.isItemSelected(item))
+        state.toggleItem(item)
+        XCTAssertTrue(state.isItemSelected(item))
+        XCTAssertTrue(state.scheduledCleanupCandidates.isEmpty)
+        XCTAssertNil(state.cleanAll(itemIDs: [item.id], scheduled: true))
+    }
+
     func testScheduledCompletionWaitsForFixtureCleanupAndKeepsTrash() async throws {
         let manager = FileManager.default
         let fixture = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()

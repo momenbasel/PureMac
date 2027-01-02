@@ -273,10 +273,11 @@ struct CleanupSelection: Identifiable {
 }
 
 enum CleanupOperation: CaseIterable, Hashable {
-    case trash, delete, docker, cargo, simulator, managedCache, managedAction
+    case trash, delete, docker, cargo, simulator, simulatorReset, managedCache, managedAction
 
     init(_ item: CleanableItem, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        if item.simctlRuntimeIdentifier != nil { self = .simulator }
+        if item.isSimulatorReset { self = .simulatorReset }
+        else if item.simctlRuntimeIdentifier != nil { self = .simulator }
         else if item.category == .dockerCache && item.path.isEmpty { self = .docker }
         else if item.category == .rustTargets { self = .cargo }
         else if item.category == .devToolCaches,
@@ -294,6 +295,7 @@ enum CleanupOperation: CaseIterable, Hashable {
         case .docker: return String(format: String(localized: "Permanent · %@"), "docker system prune -f")
         case .cargo: return String(format: String(localized: "Permanent · %@"), "cargo clean")
         case .simulator: return String(localized: "Permanent · Remove simulator runtime")
+        case .simulatorReset: return String(localized: "Permanent · Reset simulator contents and settings")
         case .managedCache: return String(localized: "Permanent · Clean tool cache")
         case .managedAction: return String(localized: "Permanent · Run cleanup action")
         }
