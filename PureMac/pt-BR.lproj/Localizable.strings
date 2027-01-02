@@ -1069,6 +1069,8 @@
 "Node Modules" = "Módulos do Node";
 "Rust project target folders, cleaned with cargo clean" = "Pastas target de projetos Rust, limpas com cargo clean";
 "node_modules folders in your projects" = "Pastas node_modules nos seus projetos";
+"Project Builds" = "Builds de projetos";
+"Build and cache folders in your projects" = "Pastas de build e cache nos seus projetos";
 "Select All Copies" = "Selecionar todas as cópias";
 "Dev Tool Caches" = "Caches de ferramentas de desenvolvimento";
 "Package, build, and download caches of developer tools" = "Caches de pacotes, build e downloads de ferramentas de desenvolvimento";

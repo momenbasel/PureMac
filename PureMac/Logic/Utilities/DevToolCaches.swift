@@ -5,7 +5,8 @@ import Foundation
 /// `roots` is the single GUI list. It mirrors the "Dev Tools" targets in
 /// `cli/Sources/puremac/Core/Catalog.swift` (paths and `selectedByDefault`);
 /// the deviations are listed in `docs/DEV-TOOL-CACHES.md`. Project-level
-/// artifacts (`node_modules`, Rust `target`) are deliberately not here.
+/// artifacts (`node_modules`, Rust `target`, project build folders) are
+/// deliberately not here.
 ///
 /// Every root is an exact directory. `CleaningEngine` removes only a path that
 /// equals one of these roots, never a descendant and never a parent.

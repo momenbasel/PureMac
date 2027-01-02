@@ -101,7 +101,8 @@ actor CleaningEngine {
 
     func putBack(_ recovery: TrackedTrashMove) throws {
         let path = recovery.originalURL.path
-        guard XcodeBuildMCPDerivedDataSupport.isManagedDerivedDataPath(path, homeDirectory: homeDirectory) else {
+        guard XcodeBuildMCPDerivedDataSupport.isManagedDerivedDataPath(path, homeDirectory: homeDirectory)
+                || ProjectArtifacts.canPutBack(path, home: homeDirectory.path) else {
             throw TrackedTrashMove.Failure.unavailable
         }
         if XcodeBuildMCPDerivedDataSupport.workspaceKey(forManagedDerivedDataPath: path, homeDirectory: homeDirectory) != nil {
@@ -301,7 +302,9 @@ actor CleaningEngine {
                 resolved,
                 homeDirectory: homeDirectory
             )
-            if isManagedDerivedData {
+            let isTrashedProjectBuild = item.category == .projectBuilds
+                && ProjectArtifacts.movesToTrash(item.path)
+            if isManagedDerivedData || isTrashedProjectBuild {
                 // The legacy shared root predates XcodeBuildMCP's
                 // per-workspace lock, so only workspace DerivedData waits
                 // for the lock before moving to the Trash.
@@ -331,7 +334,8 @@ actor CleaningEngine {
                     }
                 }
                 // PureMac's safety contract is Trash-only for recoverable
-                // cleanup. XcodeBuildMCP DerivedData must not be unlinked.
+                // cleanup. XcodeBuildMCP DerivedData and visibly named
+                // project build folders must not be unlinked.
                 if let change = checkedIdentityResult(for: item) { return change }
                 let move = try TrackedTrashMove.moveToTrash(resolvedURL)
                 if let trashedPath = move.trashURL?.path { result.trashedPaths.insert(trashedPath) }
@@ -354,10 +358,10 @@ actor CleaningEngine {
                     (nsError.code == Int(EACCES) || nsError.code == Int(EPERM)))
             if isPermissionDenied {
                 result.permissionDenied.insert(item.id)
-                if item.category == .nodeModules {
+                if item.category == .nodeModules || item.category == .projectBuilds {
                     // Project folders belong to the user; a root rm -rf
                     // inside a source tree is never worth an auth prompt.
-                    let detail = "node_modules cleanup requires access as the current user: \(item.path)"
+                    let detail = "Project folder cleanup requires access as the current user: \(item.path)"
                     result.errors.append(detail)
                     Logger.shared.log(detail, level: .warning)
                     return result
@@ -448,7 +452,7 @@ actor CleaningEngine {
                 result.errors.append("Administrator cleanup is unavailable for AI app data: \(item.name)")
                 return nil
             }
-            guard item.category != .nodeModules, item.category != .rustTargets else {
+            guard item.category != .nodeModules, item.category != .projectBuilds, item.category != .rustTargets else {
                 result.errors.append("Administrator cleanup is unavailable for project folders: \(item.name)")
                 return nil
             }
@@ -1052,6 +1056,10 @@ actor CleaningEngine {
         if item.category == .nodeModules {
             return item.path == resolvedPath
                 && ScanEngine.isNodeModulesDirectory(resolvedPath, home: homeDirectory.path)
+        }
+        if item.category == .projectBuilds {
+            return item.path == resolvedPath
+                && ProjectArtifacts.tool(forFolder: resolvedPath, home: homeDirectory.path) != nil
         }
         if item.category == .rustTargets {
             // Rust targets are cleaned by cargo, never by the delete paths.

@@ -1069,6 +1069,8 @@
 "Node Modules" = "Αρθρώματα Node";
 "Rust project target folders, cleaned with cargo clean" = "Φάκελοι target έργων Rust, καθαρίζονται με cargo clean";
 "node_modules folders in your projects" = "Φάκελοι node_modules στα έργα σας";
+"Project Builds" = "Builds έργων";
+"Build and cache folders in your projects" = "Φάκελοι build και cache στα έργα σας";
 "Select All Copies" = "Επιλογή όλων των αντιγράφων";
 "Dev Tool Caches" = "Κρυφές μνήμες εργαλείων ανάπτυξης";
 "Package, build, and download caches of developer tools" = "Κρυφές μνήμες πακέτων, μεταγλώττισης και λήψεων εργαλείων ανάπτυξης";

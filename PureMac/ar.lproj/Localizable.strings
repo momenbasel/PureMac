@@ -1069,6 +1069,8 @@
 "Node Modules" = "وحدات Node";
 "Rust project target folders, cleaned with cargo clean" = "مجلدات target لمشاريع Rust، تُنظَّف باستخدام cargo clean";
 "node_modules folders in your projects" = "مجلدات node_modules في مشاريعك";
+"Project Builds" = "ملفات بناء المشاريع";
+"Build and cache folders in your projects" = "مجلدات البناء والتخزين المؤقت في مشاريعك";
 "Select All Copies" = "تحديد كل النسخ";
 "Dev Tool Caches" = "ذاكرات أدوات المطورين المؤقتة";
 "Package, build, and download caches of developer tools" = "ذاكرات الحزم والبناء والتنزيلات المؤقتة لأدوات المطورين";
