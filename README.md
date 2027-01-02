@@ -82,7 +82,8 @@ puremac
 
 ![PureMac CLI with individual selections and a running size total](cli/screenshots/clean.png)
 
-Use `puremac clean dev --dry-run` for a preview or `--json` for scripts. See
+Use `puremac clean dev --dry-run` for a cache preview, `puremac sessions --dry-run`
+for archived local AI chats, or `--json` for scripts. See
 [`cli/README.md`](cli/README.md) for controls, commands, and cleanup boundaries.
 
 ## How it compares

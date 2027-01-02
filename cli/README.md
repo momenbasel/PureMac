@@ -76,6 +76,7 @@ puremac analyze ~/Projects --json
 | `puremac clean dev` | Review package-manager and build-tool caches |
 | `puremac clean junk` | Review user logs and generated Xcode files |
 | `puremac clean ai` | Review AI-tool caches and logs |
+| `puremac sessions` | Review archived local AI chat sessions by harness |
 | `puremac clean trash` | Review user and mounted-volume Trash |
 | `puremac purge [path]` | Find generated artifacts inside project folders; `--worktrees` adds git worktrees |
 | `puremac analyze [path]` | Browse disk usage without modifying files |
@@ -104,6 +105,29 @@ puremac purge ~/Projects --older-than 30 --force
 ```
 
 Without `--force`, a noninteractive cleanup does not delete anything.
+
+## AI session cleanup
+
+`puremac sessions` reviews supported local chat records older than two days. The default providers are Claude Desktop, Claude Code, Kimi Code, Cursor, Goose, and OpenCode. A record must have the explicit archive marker understood by its reader and a valid, old activity timestamp. Unknown layouts and individual malformed or unreadable records are skipped; this is not a complete account-wide inventory.
+
+Qwen and Gemini do not expose the same archive marker. Their age-matched local chats require `--include-unarchived`. That flag also enables an Antigravity dry-run preview, but Antigravity cleanup is unavailable because its age-wide command cannot be restricted to the exact reviewed records. Codex is excluded from automatic scans and cleanup: its provider deletion API can affect descendant threads and synchronized state, so it does not meet this command's local archived-record boundary.
+
+```bash
+puremac sessions --dry-run
+puremac sessions --older-than 30 --json
+puremac sessions --older-than 30 --include-unarchived --dry-run
+puremac sessions --force
+```
+
+Interactive review starts with every supported harness unselected, followed by a separate confirmation. Cleanup is permanent. Without `--force`, a noninteractive invocation does not delete. `--dry-run` and `--json` remain read-only even with `--force`. Antigravity preview rows cannot be selected; a forced cleanup aborts if the preview contains such rows.
+
+Missing providers are normal. Database or provider-command scan errors are reported instead of becoming an empty success; JSON includes `failures` and `readOnlyHarnesses`, and incomplete reports return a nonzero exit status. A cleanup invocation aborts before deletion when the initial scan reports an error. Individual record parsing and directory enumeration can still skip unavailable entries.
+
+Close the relevant AI applications before cleanup. Each selected session is rescanned before its own removal, and changed review records are rejected. SQL cleanup rechecks archive and activity metadata inside a write transaction; conflicting Cursor/OpenCode representations are excluded. Supported Claude/Qwen PID markers and detected symlinks are also checked. These are conservative checks, not an atomic lock across another application's files and processes.
+
+Harness roots and database files stay in place. SQL row backups are written before mutation under `~/.local/share/puremac/session-backups/`, in private directories (0700) and files (0600). Each JSON backup records its format version, provider, source database, session ID, and rows. Backups can contain private conversation data; there is no automated restore command. They cover SQL rows, not deleted transcript files. Database record deletion does not guarantee that SQLite or APFS releases physical disk space; reported sizes are file estimates, and database-only recovery is unknown.
+
+Filesystem removal, database commit, and metadata/journal updates are not one transaction. An I/O failure can leave partial cleanup; SQL rollback cannot restore removed transcript files. Errors return a nonzero exit status. The command does not sign in or issue a cloud-chat deletion request.
 
 ## What gets scanned
 

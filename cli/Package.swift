@@ -11,16 +11,21 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
     ],
     targets: [
+        .target(
+            name: "ArchivedSessions",
+            path: "Sources/ArchivedSessions"
+        ),
         .executableTarget(
             name: "puremac",
             dependencies: [
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                "ArchivedSessions",
             ],
             path: "Sources/puremac"
         ),
         .testTarget(
             name: "puremacTests",
-            dependencies: ["puremac"],
+            dependencies: ["puremac", "ArchivedSessions"],
             path: "Tests/puremacTests"
         ),
     ]
