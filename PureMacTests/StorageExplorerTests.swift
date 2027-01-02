@@ -398,6 +398,26 @@ final class StorageExplorerTests: XCTestCase {
         XCTAssertEqual(result.entries.first?.inaccessibleCount, 1)
     }
 
+    func testSecondPathsToTheStartupDiskAreNotMeasured() async throws {
+        for path in ["/.nofollow", "/.resolve", "/.vol", "/System/Volumes/Data"] {
+            XCTAssertTrue(StorageExplorer.isSecondPath(path, top: "/System"), path)
+        }
+        for path in ["/", "/Users", "/System", "/System/Volumes", "/Users/me/.nofollow"] {
+            XCTAssertFalse(StorageExplorer.isSecondPath(path, top: "/System"), path)
+        }
+        // Chosen on purpose, the data volume is measured.
+        XCTAssertFalse(StorageExplorer.isSecondPath("/System/Volumes/Data", top: "/System/Volumes/Data"))
+    }
+
+    func testSecondPathsAreRecognizedAsMacOSListsThem() throws {
+        let listed = try FileManager.default.contentsOfDirectory(
+            at: URL(fileURLWithPath: "/"), includingPropertiesForKeys: nil, options: []
+        )
+        for url in listed where [".nofollow", ".resolve", ".vol"].contains(url.lastPathComponent) {
+            XCTAssertTrue(StorageExplorer.isSecondPath(url.path, top: url.path), url.path)
+        }
+    }
+
     func testCancelledTaskStopsTraversal() async throws {
         for index in 0..<100 {
             let url = temporaryRoot.appendingPathComponent("file-\(index).bin")

@@ -99,6 +99,7 @@ struct FileAllocation {
     let isDirectory: Bool
     let isDataless: Bool
     let bytes: Int64
+    let device: dev_t
 
     init?(at url: URL) {
         guard let allocation = url.withUnsafeFileSystemRepresentation({ path in
@@ -120,6 +121,7 @@ struct FileAllocation {
         isDirectory = type == S_IFDIR
         isDataless = info.st_flags & UInt32(SF_DATALESS) != 0
         bytes = max(0, Int64(info.st_blocks)) * 512
+        device = info.st_dev
         hardLink = isRegularFile && info.st_nlink > 1 ? Identity(device: info.st_dev, id: info.st_ino) : nil
         if isRegularFile && bytes > 0 && !isDataless, let stream = Self.sharedDataStream(atPath: path) {
             sharedData = (Identity(device: info.st_dev, id: stream.id), min(bytes, stream.bytes))
