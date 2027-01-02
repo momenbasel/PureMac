@@ -400,6 +400,9 @@ struct DashboardView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+                if review.selectedInCloud > 0 {
+                    LocalCopySummary(count: review.selectedInCloud, bytes: review.selectedInCloudBytes)
+                }
                 if review.hiddenSelected > 0 {
                     Label("Selected outside filters: \(review.hiddenSelected)", systemImage: "line.3.horizontal.decrease.circle")
                         .font(.caption.weight(.medium))
@@ -410,9 +413,12 @@ struct DashboardView: View {
             Spacer(minLength: 4)
             Button("Finish review") { appState.scanState = .idle }
                 .accessibilityIdentifier("dashboard.finish")
-            Button("Review selected") {
+            Button {
                 guard !review.selected.isEmpty else { return }
                 pendingReview = CleanupSelection(items: review.selected)
+            } label: {
+                if review.selectedInCloud > 0 && review.selectedInCloud == review.selected.count { Text("Remove Local Copy Only") }
+                else { Text("Review selected") }
             }
             .buttonStyle(.borderedProminent)
             .disabled(loading || review.selected.isEmpty || appState.deviceBackupRemovalInProgress)
@@ -688,20 +694,19 @@ private struct DashboardItemRow: View {
                             .accessibilityHidden(true)
                     }
                 }
-                if !available {
-                    Text("Changed since review. Scan again to review this item.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                CleanupItemNote(item: item, available: available)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(LocalizedStringKey(item.category.rawValue))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .frame(width: 112, alignment: .leading)
-            Text(item.formattedSize)
-                .monospacedDigit()
-                .frame(width: 76, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(item.formattedSize).monospacedDigit()
+                CleanupSizeNote(item: item)
+            }
+            .frame(width: 76, alignment: .trailing)
         }
     }
 }
@@ -775,6 +780,8 @@ struct DashboardReviewRows {
     let selected: [CleanableItem]
     let selectedIDs: Set<UUID>
     let selectedBytes: Int64
+    let selectedInCloud: Int
+    let selectedInCloudBytes: Int64
     let hiddenSelected: Int
     let visible: [CleanableItem]
 
@@ -785,6 +792,9 @@ struct DashboardReviewRows {
         selected = chosen
         selectedIDs = ids
         selectedBytes = chosen.reduce(0) { $0 + $1.size }
+        let inCloud = chosen.filter { $0.storage != .local }
+        selectedInCloud = inCloud.count
+        selectedInCloudBytes = inCloud.reduce(0) { $0 + $1.size }
         if let matchingIDs = matches?.matchingIDs {
             hiddenSelected = ids.reduce(0) { $0 + (matchingIDs.contains($1) ? 0 : 1) }
         } else {

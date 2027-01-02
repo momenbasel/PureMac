@@ -4,11 +4,14 @@ actor ScanEngine {
     private let fileManager = FileManager.default
     private let home: String
     private let devTools: DevToolCacheEnvironment
+    private let cloudFiles: CloudFiles
 
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        devToolEnvironment: DevToolCacheEnvironment = .live
+        devToolEnvironment: DevToolCacheEnvironment = .live,
+        cloudFiles: CloudFiles = .live
     ) {
+        self.cloudFiles = cloudFiles
         home = XcodeBuildMCPDerivedDataSupport.canonicalHomeDirectory(homeDirectory).path
         devTools = devToolEnvironment
     }
@@ -350,6 +353,11 @@ actor ScanEngine {
         var enumerationOptions: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if skipHidden { enumerationOptions.insert(.skipsHiddenFiles) }
 
+        // On: a file counts for the space it takes on this Mac, so files kept
+        // only in iCloud (0 bytes here) never pass the size limits. Off: a file
+        // counts for its full size, wherever its contents are.
+        let measuresDiskUsage = defaults.object(forKey: "settings.cleaning.measureDiskUsage") as? Bool ?? true
+
         func isExcluded(_ path: String) -> Bool {
             let normalized = normalizePath(path)
             return excludedFolders.contains { normalized == $0 || normalized.hasPrefix($0 + "/") }
@@ -381,22 +389,31 @@ actor ScanEngine {
                     continue
                 }
                 report(fileURL.path)
+                guard let allocation = FileAllocation(at: fileURL) else { continue }
+                if measuresDiskUsage && allocation.isDirectory && allocation.isDataless {
+                    // Nothing inside is on this Mac, and reading the folder
+                    // would make macOS download its contents list.
+                    enumerator.skipDescendants()
+                    continue
+                }
                 guard let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]),
                       let isFile = resourceValues.isRegularFile, isFile,
                       let fileSize = resourceValues.fileSize
                 else { continue }
 
-                let size = Int64(fileSize)
+                let size = measuresDiskUsage ? allocation.bytes : Int64(fileSize)
                 let modDate = resourceValues.contentModificationDate
 
                 if size > minSize || (modDate != nil && modDate! < oldCutoff && size > 10 * 1024 * 1024) {
+                    guard let storage = knownStorage(of: fileURL) else { continue }
                     items.append(CleanableItem(
                         name: fileURL.lastPathComponent,
                         path: fileURL.path,
                         size: size,
                         category: .largeFiles,
                         isSelected: false, // Don't auto-select large files
-                        lastModified: modDate
+                        lastModified: modDate,
+                        storage: storage
                     ))
                 }
             }
@@ -405,6 +422,14 @@ actor ScanEngine {
         items.sort { $0.size > $1.size }
         let totalSize = items.reduce(0) { $0 + $1.size }
         return CategoryResult(category: .largeFiles, items: items, totalSize: totalSize)
+    }
+
+    private func knownStorage(of url: URL) -> FileStorage? {
+        let storage = cloudFiles.storage(url)
+        if storage == nil {
+            Logger.shared.log("Left out, iCloud state unknown: \(url.path)", level: .warning)
+        }
+        return storage
     }
 
     private func scanPurgeableSpace() -> CategoryResult {
@@ -1016,6 +1041,12 @@ actor ScanEngine {
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isDirectory == true, values.isSymbolicLink != true else { continue }
             let name = url.lastPathComponent
+            if FileAllocation(at: url)?.isDataless == true {
+                // Kept only in iCloud: nothing here to clean, and reading the
+                // folder would make macOS download its contents list.
+                enumerator.skipDescendants()
+                continue
+            }
             if enumerator.level == 1, Self.projectSearchExcludedTopLevel.contains(name) {
                 enumerator.skipDescendants()
                 continue
@@ -1042,14 +1073,15 @@ actor ScanEngine {
             // Hidden entries matter here: pnpm keeps the whole payload in
             // node_modules/.pnpm and cargo writes .fingerprint dirs.
             let size = directorySize(path: path, includeHidden: true)
-            guard size > 1024 else { continue }
+            guard size > 1024, let storage = knownStorage(of: URL(fileURLWithPath: path)) else { continue }
             found[category, default: []].append(CleanableItem(
                 name: Self.projectDisplayName(forArtifactAt: path, home: home),
                 path: path,
                 size: size,
                 category: category,
                 isSelected: false,
-                lastModified: fileModDate(path: path)
+                lastModified: fileModDate(path: path),
+                storage: storage
             ))
         }
         return found.mapValues { items in items.sorted { $0.size > $1.size } }
@@ -1269,15 +1301,14 @@ actor ScanEngine {
                         ))
                     }
                 } else {
-                    if let attrs = try? fileManager.attributesOfItem(atPath: fullPath),
-                       let size = attrs[.size] as? Int64, size > 1024 {
+                    if let size = fileSizeOnDisk(path: fullPath, largerThan: 1024) {
                         items.append(CleanableItem(
                             name: item,
                             path: fullPath,
                             size: size,
                             category: category,
                             isSelected: isSelected,
-                            lastModified: attrs[.modificationDate] as? Date
+                            lastModified: fileModDate(path: fullPath)
                         ))
                     }
                 }
@@ -1314,9 +1345,7 @@ actor ScanEngine {
             )
         }
 
-        guard let attrs = try? fileManager.attributesOfItem(atPath: path),
-              let size = attrs[.size] as? Int64,
-              size > minimumSize else { return nil }
+        guard let size = fileSizeOnDisk(path: path, largerThan: minimumSize) else { return nil }
 
         return CleanableItem(
             name: name,
@@ -1324,7 +1353,7 @@ actor ScanEngine {
             size: size,
             category: category,
             isSelected: isSelected,
-            lastModified: attrs[.modificationDate] as? Date
+            lastModified: fileModDate(path: path)
         )
     }
 
@@ -1350,6 +1379,14 @@ actor ScanEngine {
         FileSizeCalculator.directorySize(of: URL(fileURLWithPath: path), includeHidden: includeHidden) {
             report($0.path)
         }
+    }
+
+    /// Even a one-byte file takes a whole disk block, so the minimum is checked
+    /// against the full size too. Otherwise every tiny file would be listed.
+    private func fileSizeOnDisk(path: String, largerThan minimum: Int64) -> Int64? {
+        guard let fullSize = (try? fileManager.attributesOfItem(atPath: path))?[.size] as? Int64, fullSize > minimum,
+              let bytes = FileAllocation(path: path)?.bytes, bytes > minimum else { return nil }
+        return bytes
     }
 
     private func fileModDate(path: String) -> Date? {

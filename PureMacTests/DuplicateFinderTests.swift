@@ -132,6 +132,62 @@ final class DuplicateFinderTests: XCTestCase {
     }
 
     @MainActor
+    func testICloudCopiesLoseOnlyTheirDownloadAndNeverMoveToTrash() async throws {
+        let folder = try makeTemporaryFolder()
+        for name in ["1-keep", "2-cloud", "3-local"] {
+            try write("duplicate", to: folder.appendingPathComponent(name))
+        }
+        let trashed = URLRecorder(), evicted = URLRecorder()
+        let cloud = CloudFiles(
+            storage: { $0.lastPathComponent == "2-cloud" ? .downloaded : .local },
+            removeDownload: { evicted.append($0); return .init(freed: 4096) }
+        )
+        let model = DuplicateFinderViewModel(finder: DuplicateFinder(cloudFiles: cloud, trashHandler: { trashed.append($0) }))
+        model.startScan(folder)
+        await model.scanTask?.value
+        let scanned = try XCTUnwrap(model.result?.groups.first)
+        let keeper = try XCTUnwrap(scanned.files.first { $0.url.lastPathComponent == "1-keep" })
+        model.keep(keeper.url, in: scanned.id)
+        let group = try XCTUnwrap(model.result?.groups.first)
+        let cloudCopy = try XCTUnwrap(group.files.first { $0.url.lastPathComponent == "2-cloud" })
+
+        XCTAssertEqual(model.removal, .trash)
+        model.setSelected(cloudCopy.url, in: group, true)
+        XCTAssertEqual(model.removal, .removeDownloads)
+        model.selectAllCopies()
+        XCTAssertEqual(model.removal, .both)
+        model.moveSelectedToTrash()
+        await model.trashTask?.value
+
+        XCTAssertEqual(evicted.urls.map(\.lastPathComponent), ["2-cloud"])
+        XCTAssertEqual(trashed.urls.map(\.lastPathComponent), ["3-local"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cloudCopy.url.path))
+        XCTAssertEqual(model.result?.groups.count, 0)
+        XCTAssertEqual(model.actionMessage?.title, String(localized: "Moved to Trash"))
+    }
+
+    func testCopyThatFailsToLeaveOrJoinedICloudIsNeverTrashed() async throws {
+        let folder = try makeTemporaryFolder()
+        try write("duplicate", to: folder.appendingPathComponent("a"))
+        try write("duplicate", to: folder.appendingPathComponent("b"))
+        let states: [(scanned: FileStorage, now: FileStorage?)] = [
+            (.downloaded, .downloaded), (.local, .downloaded), (.local, nil), (.downloaded, .local)
+        ]
+        for state in states {
+            let scan = CloudFiles(storage: { _ in state.scanned }, removeDownload: { _ in .init(freed: 0) })
+            let result = try await DuplicateFinder(cloudFiles: scan).scan(folder: folder)
+            let group = try XCTUnwrap(result.groups.first)
+            let now = CloudFiles(storage: { _ in state.now }, removeDownload: { _ in throw CloudFiles.Failure.notUploaded })
+            let finder = DuplicateFinder(cloudFiles: now, trashHandler: { _ in XCTFail("Trashed for \(state)") })
+
+            let report = try await finder.moveToTrash(group: group, selectedIDs: [group.files[1].url])
+
+            XCTAssertEqual(report.failures.map(\.url), [group.files[1].url], "\(state)")
+            XCTAssertTrue(report.trashedFiles.isEmpty && report.keptInCloud.isEmpty, "\(state)")
+        }
+    }
+
+    @MainActor
     func testChangingFoldersClearsOldSelectionAndKeeper() async throws {
         let first = try makeTemporaryFolder()
         let second = try makeTemporaryFolder()
