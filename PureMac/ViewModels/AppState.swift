@@ -117,6 +117,7 @@ final class AppState: ObservableObject {
     // MARK: - App Uninstaller State
 
     @Published var installedApps: [InstalledApp] = []
+    @Published var showAppTotals = false
     @Published var selectedApp: InstalledApp?
     @Published var discoveredFiles: [URL] = []
     @Published var selectedFiles: Set<URL> = []
@@ -274,6 +275,39 @@ final class AppState: ObservableObject {
         scanForAppFiles(app)
     }
 
+    func measureTotal(for app: InstalledApp) async {
+        guard installedApps.first(where: { $0.id == app.id })?.didMeasureTotal == false else { return }
+        let total = await totalSize(for: app)
+        guard !Task.isCancelled, let index = installedApps.firstIndex(of: app) else { return }
+        var measured = installedApps[index]
+        measured.totalSize = total
+        measured.didMeasureTotal = true
+        installedApps[index] = measured
+    }
+
+    private func invalidateTotal(for name: String) {
+        for index in installedApps.indices where installedApps[index].appName == name {
+            installedApps[index].totalSize = nil
+            installedApps[index].didMeasureTotal = false
+        }
+    }
+
+    func totalSize(for app: InstalledApp) async -> Int64? {
+        let urls: Set<URL> = await withCheckedContinuation { continuation in
+            appFileScanner(app, locationsProvider()) { continuation.resume(returning: $0) }
+        }
+        guard !urls.isEmpty, !Task.isCancelled else { return nil }
+        let task = Task.detached(priority: .utility) { () -> Int64? in
+            var total: Int64 = 0
+            for url in urls {
+                guard let size = FileSizeCalculator.removalSize(of: url) else { return nil }
+                total += size
+            }
+            return total
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+    }
+
     func scanForAppFiles(_ app: InstalledApp) {
         discoveredFiles = []
         selectedFiles = []
@@ -376,7 +410,8 @@ final class AppState: ObservableObject {
         })
         guard !gone.isEmpty else { return }
         switch review.source {
-        case .app:
+        case .app(let name):
+            invalidateTotal(for: name)
             discoveredFiles.removeAll { gone.contains($0) }
             selectedFiles.subtract(gone)
             pruneMissingInstalledApps()
@@ -449,7 +484,8 @@ final class AppState: ObservableObject {
             review.files[index].recovery = nil
             review.files[index].recoveryError = nil
             switch review.source {
-            case .app:
+            case .app(let name):
+                invalidateTotal(for: name)
                 if url.pathExtension.lowercased() == "app" { loadInstalledApps() }
                 if let selectedApp { scanForAppFiles(selectedApp) }
             case .leftovers:

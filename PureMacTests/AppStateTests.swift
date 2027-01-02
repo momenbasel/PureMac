@@ -5,6 +5,58 @@ import XCTest
 
 @MainActor
 final class AppStateTests: XCTestCase {
+    func testAppTotalsSurviveRemovalExceptForAffectedApp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = makeApp(name: "First", path: root.appendingPathComponent("First.app"))
+        let other = makeApp(name: "Second", path: root.appendingPathComponent("Second.app"))
+        let file = root.appendingPathComponent("session")
+        for url in [app.path, other.path, file] { try Data([42]).write(to: url) }
+        var scans: [UUID] = []
+        let state = AppState(performStartupTasks: false, homeDirectory: root, appFileScanner: { item, _, complete in
+            scans.append(item.id)
+            complete(item == app && FileManager.default.fileExists(atPath: file.path) ? [item.path, file] : [item.path])
+        }, appFileTrasher: { url in
+            let destination = root.appendingPathComponent("trashed")
+            try FileManager.default.moveItem(at: url, to: destination)
+            return destination
+        })
+        state.installedApps = [app, other]
+        for item in state.installedApps { await state.measureTotal(for: item) }
+        state.selectedApp = app
+        state.discoveredFiles = [file]
+        state.reviewSelectedAppFiles([file])
+        await state.performAppRemovalReview()
+        XCTAssertEqual(state.installedApps.map(\.didMeasureTotal), [false, true])
+        for item in state.installedApps { await state.measureTotal(for: item) }
+        XCTAssertEqual(scans, [app.id, other.id, app.id])
+        XCTAssertEqual(state.installedApps.first?.totalSize, FileSizeCalculator.removalSize(of: app.path))
+    }
+
+    func testAppTotalIncludesUnselectedFilesWithoutChangingDetailSelection() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bundle = folder.appendingPathComponent("Example.app")
+        let document = folder.appendingPathComponent("Document")
+        try Data(repeating: 1, count: 8192).write(to: bundle)
+        try Data(repeating: 2, count: 4096).write(to: document)
+        let state = AppState(performStartupTasks: false, appFileScanner: { _, _, completion in
+            completion([bundle, document])
+        })
+        state.selectedFiles = [bundle]
+        let total = await state.totalSize(for: makeApp())
+        let expected = try XCTUnwrap(FileSizeCalculator.removalSize(of: bundle))
+            + XCTUnwrap(FileSizeCalculator.removalSize(of: document))
+        XCTAssertEqual(total, expected)
+        XCTAssertEqual(state.selectedFiles, [bundle])
+        XCTAssertTrue(state.discoveredFiles.isEmpty)
+        try FileManager.default.removeItem(at: document)
+        let incomplete = await state.totalSize(for: makeApp())
+        XCTAssertNil(incomplete)
+    }
+
     func testScanForAppFilesTracksLocationsWhileResultsArePending() throws {
         var completion: ((Set<URL>) -> Void)?
         let expectedLocations = ["/one", "/two", "/three"]
@@ -666,12 +718,12 @@ final class AppStateTests: XCTestCase {
         CleanableItem(name: "Fixture", path: "/fixtures/\(UUID().uuidString)", size: 100, category: .userCache, isSelected: selected, lastModified: nil)
     }
 
-    private func makeApp() -> InstalledApp {
+    private func makeApp(name: String = "PureMac", path: URL = URL(fileURLWithPath: "/Applications/PureMac.app")) -> InstalledApp {
         InstalledApp(
             id: UUID(),
-            appName: "PureMac",
+            appName: name,
             bundleIdentifier: "com.puremac.app",
-            path: URL(fileURLWithPath: "/Applications/PureMac.app"),
+            path: path,
             icon: NSImage(size: NSSize(width: 32, height: 32)),
             size: 1
         )
